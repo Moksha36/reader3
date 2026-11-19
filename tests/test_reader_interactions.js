@@ -28,6 +28,65 @@ test("punctuation around a selected phrase does not discard its last word", () =
   );
 });
 
+test("an occurrence anchor resolves a repeated word to the selected copy", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("Echo first. Echo second.", "echo", {
+      start_offset: 12,
+      end_offset: 16,
+    })),
+    { startOffset: 12, endOffset: 16 },
+  );
+});
+
+test("a missing or stale anchor falls back to the first whole-word occurrence", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("Echo first. Echo second.", "echo", null)),
+    { startOffset: 0, endOffset: 4 },
+  );
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("Echo first. Echo second.", "echo", {
+      start_offset: 5,
+      end_offset: 9,
+    })),
+    { startOffset: 0, endOffset: 4 },
+  );
+});
+
+test("occurrence fallback respects word boundaries and missing words", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("the he", "he", null)),
+    { startOffset: 4, endOffset: 6 },
+  );
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("the he", "he", {
+      start_offset: 1,
+      end_offset: 3,
+    })),
+    { startOffset: 4, endOffset: 6 },
+  );
+  assert.equal(api.resolveWordOccurrence("the", "he", null), null);
+});
+
+test("context sentence follows the selected repeated occurrence", () => {
+  assert.equal(
+    api.sentenceForOffset("Echo first. Echo second.", 12),
+    "Echo second.",
+  );
+});
+
+test("text offsets resolve across nodes created by earlier highlights", () => {
+  const nodes = [{ nodeValue: "Echo first. " }, { nodeValue: "Echo second." }];
+
+  assert.deepEqual(
+    plain(api.textPointAtOffset(nodes, 12, "forward")),
+    { nodeIndex: 1, offset: 0 },
+  );
+  assert.deepEqual(
+    plain(api.textPointAtOffset(nodes, 16, "backward")),
+    { nodeIndex: 1, offset: 4 },
+  );
+});
+
 test("structured output without context does not expose examples as meaning", () => {
   const examplesOnly = fakeFragment(
     [fakeMeaningBlock("Examples", "First example. Second example. Third example.")],

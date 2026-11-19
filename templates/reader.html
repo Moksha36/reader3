@@ -783,31 +783,19 @@
             }, 2200);
         }
 
-        function escapeRegExp(value) {
-            return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        }
-
         function normalizeWord(value) {
             return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
         }
 
-        function buildWordPattern(word) {
-            return new RegExp("(^|[^\\p{L}\\p{N}_])(" + escapeRegExp(word) + ")(?=$|[^\\p{L}\\p{N}_])", "giu");
-        }
-
-        function textNodesForHighlighting(scope) {
+        function textNodesForOffsets(scope) {
             const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
                 acceptNode(node) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) {
+                    if (!node.nodeValue) {
                         return NodeFilter.FILTER_REJECT;
                     }
 
                     const parent = node.parentElement;
                     if (!parent) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-
-                    if (parent.closest(".saved-word")) {
                         return NodeFilter.FILTER_REJECT;
                     }
 
@@ -833,10 +821,6 @@
         }
 
         function selectionAnchorForRange(range, textScope, quote) {
-            if (!isPdf) {
-                return null;
-            }
-
             const prefixRange = document.createRange();
             prefixRange.selectNodeContents(textScope);
             const endRange = document.createRange();
@@ -849,11 +833,18 @@
             }
 
             const rawText = textScope.textContent || "";
-            const startOffset = prefixRange.toString().length;
-            const endOffset = endRange.toString().length;
+            let startOffset = prefixRange.toString().length;
+            let endOffset = endRange.toString().length;
+            const selectedRangeText = range.toString();
+            const cleanQuote = cleanText(quote);
+            const relativeStart = selectedRangeText.toLocaleLowerCase().indexOf(cleanQuote.toLocaleLowerCase());
+            if (relativeStart >= 0) {
+                startOffset += relativeStart;
+                endOffset = startOffset + cleanQuote.length;
+            }
             return {
-                page: currentPage,
-                quote: cleanText(quote),
+                page: isPdf ? currentPage : currentVocabularyPage,
+                quote: cleanQuote,
                 start_offset: startOffset,
                 end_offset: endOffset,
                 prefix: cleanText(rawText.slice(Math.max(0, startOffset - 40), startOffset)),
@@ -918,48 +909,16 @@
             event.preventDefault();
         }
 
-        function pdfTextNodes() {
-            const layer = document.getElementById("pdf-text-layer");
-            if (!layer) {
-                return [];
-            }
-            const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT, {
-                acceptNode(node) {
-                    return node.nodeValue ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-                }
-            });
-            const nodes = [];
-            let node = walker.nextNode();
-            while (node) {
-                nodes.push(node);
-                node = walker.nextNode();
-            }
-            return nodes;
-        }
-
-        function pdfRangeFromOffsets(startOffset, endOffset) {
-            const nodes = pdfTextNodes();
-            let cursor = 0;
-            let startPoint = null;
-            let endPoint = null;
-
-            for (const node of nodes) {
-                const nextCursor = cursor + node.nodeValue.length;
-                if (!startPoint && startOffset >= cursor && startOffset <= nextCursor) {
-                    startPoint = [node, Math.min(node.nodeValue.length, startOffset - cursor)];
-                }
-                if (!endPoint && endOffset >= cursor && endOffset <= nextCursor) {
-                    endPoint = [node, Math.min(node.nodeValue.length, endOffset - cursor)];
-                }
-                cursor = nextCursor;
-            }
-
+        function rangeFromOffsets(scope, startOffset, endOffset) {
+            const nodes = textNodesForOffsets(scope);
+            const startPoint = window.Reader3ReaderInteractions.textPointAtOffset(nodes, startOffset, "forward");
+            const endPoint = window.Reader3ReaderInteractions.textPointAtOffset(nodes, endOffset, "backward");
             if (!startPoint || !endPoint) {
                 return null;
             }
             const range = document.createRange();
-            range.setStart(startPoint[0], startPoint[1]);
-            range.setEnd(endPoint[0], endPoint[1]);
+            range.setStart(nodes[startPoint.nodeIndex], startPoint.offset);
+            range.setEnd(nodes[endPoint.nodeIndex], endPoint.offset);
             return range;
         }
 
@@ -996,25 +955,11 @@
             const pageNumber = entry.page_number ?? currentVocabularyPage;
             const key = savedWordKey(chapterIndex, pageNumber, entry.word);
             const anchor = entry.selection_anchor || null;
-            let startOffset = Number.isInteger(anchor?.start_offset) ? anchor.start_offset : -1;
-            let endOffset = Number.isInteger(anchor?.end_offset) ? anchor.end_offset : -1;
             const fullText = layer.textContent || "";
-            const anchoredText = startOffset >= 0 && endOffset > startOffset
-                ? normalizeWord(fullText.slice(startOffset, endOffset))
-                : "";
+            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(fullText, entry.word, anchor);
 
-            if (
-                startOffset < 0
-                || endOffset <= startOffset
-                || endOffset > fullText.length
-                || anchoredText !== normalizeWord(entry.word)
-            ) {
-                startOffset = fullText.toLocaleLowerCase().indexOf(entry.word.toLocaleLowerCase());
-                endOffset = startOffset < 0 ? -1 : startOffset + entry.word.length;
-            }
-
-            if (startOffset >= 0 && endOffset > startOffset) {
-                drawPdfHighlight(pdfRangeFromOffsets(startOffset, endOffset), entry, key);
+            if (occurrence) {
+                drawPdfHighlight(rangeFromOffsets(layer, occurrence.startOffset, occurrence.endOffset), entry, key);
                 savedWords.add(key);
             }
         }
@@ -1051,58 +996,28 @@
             });
         }
 
-        function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage) {
+        function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage, anchor = null) {
             const normalized = normalizeWord(word);
-            const pattern = buildWordPattern(word);
-            const textNodes = textNodesForHighlighting(scope);
             const key = savedWordKey(chapterIndex, pageNumber, normalized);
-            let foundMatch = false;
-
-            for (const textNode of textNodes) {
-                const text = textNode.nodeValue;
-                pattern.lastIndex = 0;
-                if (!pattern.test(text)) {
-                    continue;
-                }
-
-                pattern.lastIndex = 0;
-                const fragment = document.createDocumentFragment();
-                let lastIndex = 0;
-                let match = pattern.exec(text);
-
-                while (match) {
-                    const prefix = match[1] || "";
-                    const matchedWord = match[2];
-                    const wordStart = match.index + prefix.length;
-
-                    if (wordStart > lastIndex) {
-                        fragment.appendChild(document.createTextNode(text.slice(lastIndex, wordStart)));
-                    }
-
-                    const mark = document.createElement("span");
-                    mark.className = "saved-word";
-                    mark.dataset.word = normalized;
-                    mark.dataset.key = key;
-                    mark.dataset.hasMeaning = savedWordEntries.get(key)?.meaning ? "true" : "false";
-                    mark.textContent = matchedWord;
-                    window.Reader3ReaderInteractions.makeSavedWordInteractive(mark, matchedWord);
-                    fragment.appendChild(mark);
-
-                    lastIndex = wordStart + matchedWord.length;
-                    foundMatch = true;
-                    match = pattern.exec(text);
-                }
-
-                if (lastIndex < text.length) {
-                    fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
-                }
-
-                textNode.parentNode.replaceChild(fragment, textNode);
+            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(scope.textContent || "", word, anchor);
+            if (!occurrence) {
+                return;
+            }
+            const range = rangeFromOffsets(scope, occurrence.startOffset, occurrence.endOffset);
+            if (!range) {
+                return;
             }
 
-            if (foundMatch) {
-                savedWords.add(key);
-            }
+            const mark = document.createElement("span");
+            mark.className = "saved-word";
+            mark.dataset.word = normalized;
+            mark.dataset.key = key;
+            mark.dataset.hasMeaning = savedWordEntries.get(key)?.meaning ? "true" : "false";
+            window.Reader3ReaderInteractions.makeSavedWordInteractive(mark, word);
+            mark.appendChild(range.extractContents());
+            range.insertNode(mark);
+
+            savedWords.add(key);
         }
 
         function positionMeaningTooltip(target) {
@@ -1215,26 +1130,6 @@
             return value.replace(/\s+/g, " ").trim();
         }
 
-        function sentenceBounds(text, index) {
-            const boundaryPattern = /[.!?][)"'\]]*\s+|[\n\r]+/g;
-            let start = 0;
-            let end = text.length;
-            let match = boundaryPattern.exec(text);
-
-            while (match) {
-                const boundaryEnd = match.index + match[0].length;
-                if (boundaryEnd <= index) {
-                    start = boundaryEnd;
-                } else {
-                    end = match.index + match[0].trimEnd().length;
-                    break;
-                }
-                match = boundaryPattern.exec(text);
-            }
-
-            return { start, end };
-        }
-
         function selectedWordPayload() {
             const selection = window.getSelection();
             if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -1261,16 +1156,17 @@
 
             const textScope = isPdf
                 ? document.getElementById("pdf-text-layer")
-                : section;
-            const sectionText = cleanText(textScope?.textContent || "");
-            if (!sectionText) {
+                : bookContent;
+            const sectionText = textScope?.textContent || "";
+            if (!cleanText(sectionText)) {
                 return null;
             }
 
-            const cleanedSelectedText = cleanText(selectedText);
-            const matchIndex = sectionText.toLocaleLowerCase().indexOf(cleanedSelectedText.toLocaleLowerCase());
-            const bounds = sentenceBounds(sectionText, Math.max(0, matchIndex));
-            const sentence = cleanText(sectionText.slice(bounds.start, bounds.end)) || sectionText;
+            const selectionAnchor = selectionAnchorForRange(range, textScope, selectedText);
+            const sentence = window.Reader3ReaderInteractions.sentenceForOffset(
+                sectionText,
+                selectionAnchor?.start_offset ?? 0
+            );
 
             return {
                 words: finalWords,
@@ -1279,7 +1175,7 @@
                 pageNumber: currentVocabularyPage,
                 section,
                 isPhrase,
-                selectionAnchor: selectionAnchorForRange(range, textScope, selectedText),
+                selectionAnchor,
             };
         }
 
@@ -1302,7 +1198,13 @@
                     if (isPdf) {
                         highlightPdfEntry(entry, currentChapterIndex);
                     } else {
-                        highlightWord(entry.word, bookContent, currentChapterIndex, entry.page_number ?? currentVocabularyPage);
+                        highlightWord(
+                            entry.word,
+                            bookContent,
+                            currentChapterIndex,
+                            entry.page_number ?? currentVocabularyPage,
+                            entry.selection_anchor
+                        );
                     }
                 }
             } catch (error) {
@@ -1363,7 +1265,13 @@
                             selection_anchor: payload.selectionAnchor,
                         }, payload.chapterIndex);
                     } else {
-                        highlightWord(word, payload.section, payload.chapterIndex, payload.pageNumber);
+                        highlightWord(
+                            word,
+                            bookContent,
+                            payload.chapterIndex,
+                            payload.pageNumber,
+                            payload.selectionAnchor
+                        );
                     }
                     savedCount++;
 

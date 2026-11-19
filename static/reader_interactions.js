@@ -33,6 +33,86 @@
     return String(value || "").replace(/\s+/g, " ").trim();
   }
 
+  function escapeRegExp(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function resolveWordOccurrence(text, word, anchor) {
+    const source = String(text || "");
+    const expected = normalizedText(word).toLocaleLowerCase();
+    if (!expected) {
+      return null;
+    }
+
+    const startOffset = anchor?.start_offset;
+    const endOffset = anchor?.end_offset;
+    const isWordCharacter = (character) => /[\p{L}\p{N}_]/u.test(character || "");
+    if (
+      Number.isInteger(startOffset)
+      && Number.isInteger(endOffset)
+      && startOffset >= 0
+      && endOffset > startOffset
+      && endOffset <= source.length
+      && normalizedText(source.slice(startOffset, endOffset)).toLocaleLowerCase() === expected
+      && !isWordCharacter(source[startOffset - 1])
+      && !isWordCharacter(source[endOffset])
+    ) {
+      return { startOffset, endOffset };
+    }
+
+    const pattern = new RegExp(
+      "(^|[^\\p{L}\\p{N}_])(" + escapeRegExp(normalizedText(word)) + ")(?=$|[^\\p{L}\\p{N}_])",
+      "iu",
+    );
+    const match = pattern.exec(source);
+    if (!match) {
+      return null;
+    }
+    const resolvedStart = match.index + (match[1] || "").length;
+    return {
+      startOffset: resolvedStart,
+      endOffset: resolvedStart + match[2].length,
+    };
+  }
+
+  function sentenceForOffset(text, offset) {
+    const source = String(text || "");
+    const target = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, source.length));
+    const boundaryPattern = /[.!?][)"'\]]*\s+|[\n\r]+/g;
+    let start = 0;
+    let end = source.length;
+    let match = boundaryPattern.exec(source);
+
+    while (match) {
+      const boundaryEnd = match.index + match[0].length;
+      if (boundaryEnd <= target) {
+        start = boundaryEnd;
+      } else {
+        end = match.index + match[0].trimEnd().length;
+        break;
+      }
+      match = boundaryPattern.exec(source);
+    }
+    return normalizedText(source.slice(start, end)) || normalizedText(source);
+  }
+
+  function textPointAtOffset(nodes, offset, bias = "backward") {
+    if (!Number.isInteger(offset) || offset < 0) {
+      return null;
+    }
+    let cursor = 0;
+    for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex += 1) {
+      const length = String(nodes[nodeIndex]?.nodeValue || "").length;
+      const nextCursor = cursor + length;
+      const isLast = nodeIndex === nodes.length - 1;
+      if (offset < nextCursor || (offset === nextCursor && (bias !== "forward" || isLast))) {
+        return { nodeIndex, offset: offset - cursor };
+      }
+      cursor = nextCursor;
+    }
+    return null;
+  }
+
   function contextMeaningFromFragment(fragment) {
     const blocks = Array.from(fragment.querySelectorAll(".meaning-block"));
     for (const block of blocks) {
@@ -80,8 +160,11 @@
   global.Reader3ReaderInteractions = {
     contextMeaningFromFragment,
     parseVocabularySelection,
+    resolveWordOccurrence,
     savedWordAtPoint,
+    sentenceForOffset,
     makeSavedWordInteractive,
     setTooltipVisible,
+    textPointAtOffset,
   };
 })(window);
