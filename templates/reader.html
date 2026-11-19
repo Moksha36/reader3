@@ -713,6 +713,7 @@
         const currentVocabularyPage = isPdf ? currentPage : 1;
         const progressStorageKey = "reader3-progress:" + bookId;
         const savedWords = new Set();
+        const pendingSavedWords = new Set();
         const savedWordEntries = new Map();
         const explanationFetches = new Map();
         let toastTimer = null;
@@ -820,6 +821,35 @@
             return chapterIndex + ":" + pageNumber + ":" + normalizeWord(word);
         }
 
+        function structuralBoundaryOffsets(scope, nodes = textNodesForOffsets(scope)) {
+            const blockSelector = "p,li,div,h1,h2,h3,h4,h5,h6,blockquote,pre,section,article,td,th";
+            const boundaries = [];
+            let cursor = 0;
+
+            for (let index = 0; index < nodes.length; index += 1) {
+                const node = nodes[index];
+                if (index > 0) {
+                    const previous = nodes[index - 1];
+                    const between = document.createRange();
+                    between.setStartAfter(previous);
+                    between.setEndBefore(node);
+                    const hasBreak = Boolean(between.cloneContents().querySelector?.("br"));
+                    const previousBlock = previous.parentElement?.closest(blockSelector);
+                    const currentBlock = node.parentElement?.closest(blockSelector);
+                    if (hasBreak || (previousBlock && currentBlock && previousBlock !== currentBlock)) {
+                        boundaries.push(cursor);
+                    }
+                }
+                cursor += node.nodeValue.length;
+            }
+            return boundaries;
+        }
+
+        function hasHighlightedKey(scope, key) {
+            return Array.from(scope?.querySelectorAll(".saved-word") || [])
+                .some((mark) => mark.dataset.key === key);
+        }
+
         function selectionAnchorForRange(range, textScope, quote) {
             const prefixRange = document.createRange();
             prefixRange.selectNodeContents(textScope);
@@ -832,16 +862,21 @@
                 return null;
             }
 
-            const rawText = textScope.textContent || "";
-            let startOffset = prefixRange.toString().length;
-            let endOffset = endRange.toString().length;
-            const selectedRangeText = range.toString();
+            const nodes = textNodesForOffsets(textScope);
+            const rawText = nodes.map((node) => node.nodeValue).join("");
+            const nodeStartOffset = window.Reader3ReaderInteractions.textOffsetForPoint(
+                nodes,
+                range.startContainer,
+                range.startOffset
+            );
+            const nodeEndOffset = window.Reader3ReaderInteractions.textOffsetForPoint(
+                nodes,
+                range.endContainer,
+                range.endOffset
+            );
+            const startOffset = nodeStartOffset ?? prefixRange.toString().length;
+            const endOffset = nodeEndOffset ?? endRange.toString().length;
             const cleanQuote = cleanText(quote);
-            const relativeStart = selectedRangeText.toLocaleLowerCase().indexOf(cleanQuote.toLocaleLowerCase());
-            if (relativeStart >= 0) {
-                startOffset += relativeStart;
-                endOffset = startOffset + cleanQuote.length;
-            }
             return {
                 page: isPdf ? currentPage : currentVocabularyPage,
                 quote: cleanQuote,
@@ -954,9 +989,20 @@
             }
             const pageNumber = entry.page_number ?? currentVocabularyPage;
             const key = savedWordKey(chapterIndex, pageNumber, entry.word);
+            const highlightLayer = document.getElementById("pdf-highlight-layer");
+            if (hasHighlightedKey(highlightLayer, key)) {
+                savedWords.add(key);
+                return;
+            }
             const anchor = entry.selection_anchor || null;
-            const fullText = layer.textContent || "";
-            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(fullText, entry.word, anchor);
+            const nodes = textNodesForOffsets(layer);
+            const fullText = nodes.map((node) => node.nodeValue).join("");
+            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(
+                fullText,
+                entry.word,
+                anchor,
+                structuralBoundaryOffsets(layer, nodes)
+            );
 
             if (occurrence) {
                 drawPdfHighlight(rangeFromOffsets(layer, occurrence.startOffset, occurrence.endOffset), entry, key);
@@ -999,7 +1045,18 @@
         function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage, anchor = null) {
             const normalized = normalizeWord(word);
             const key = savedWordKey(chapterIndex, pageNumber, normalized);
-            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(scope.textContent || "", word, anchor);
+            if (hasHighlightedKey(scope, key)) {
+                savedWords.add(key);
+                return;
+            }
+            const nodes = textNodesForOffsets(scope);
+            const fullText = nodes.map((node) => node.nodeValue).join("");
+            const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(
+                fullText,
+                word,
+                anchor,
+                structuralBoundaryOffsets(scope, nodes)
+            );
             if (!occurrence) {
                 return;
             }
@@ -1219,13 +1276,12 @@
                 return;
             }
 
-            const wordsToSave = [];
-            for (const word of payload.words) {
-                const wordKey = savedWordKey(payload.chapterIndex, payload.pageNumber, word);
-                if (!savedWords.has(wordKey)) {
-                    wordsToSave.push(word);
-                }
-            }
+            const wordsToSave = window.Reader3ReaderInteractions.reserveUnsavedWords(
+                payload.words,
+                (word) => savedWordKey(payload.chapterIndex, payload.pageNumber, word),
+                savedWords,
+                pendingSavedWords
+            );
 
             if (wordsToSave.length === 0) {
                 const itemType = payload.isPhrase ? "phrase" : "word";
@@ -1236,7 +1292,8 @@
             let savedCount = 0;
             let aiPendingCount = 0;
 
-            for (const word of wordsToSave) {
+            for (const reservation of wordsToSave) {
+                const { word, key } = reservation;
                 try {
                     const response = await fetch("/api/new-words", {
                         method: "POST",
@@ -1280,6 +1337,8 @@
                     }
                 } catch (error) {
                     console.error(`Failed to save word "${word}":`, error);
+                } finally {
+                    pendingSavedWords.delete(key);
                 }
             }
 

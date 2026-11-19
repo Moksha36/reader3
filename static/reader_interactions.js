@@ -37,7 +37,7 @@
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  function resolveWordOccurrence(text, word, anchor) {
+  function resolveWordOccurrence(text, word, anchor, boundaryOffsets = []) {
     const source = String(text || "");
     const expected = normalizedText(word).toLocaleLowerCase();
     if (!expected) {
@@ -46,39 +46,61 @@
 
     const startOffset = anchor?.start_offset;
     const endOffset = anchor?.end_offset;
+    const structuralBoundaries = new Set(boundaryOffsets);
     const isWordCharacter = (character) => /[\p{L}\p{N}_]/u.test(character || "");
+    const hasStartBoundary = (offset) => (
+      offset === 0
+      || structuralBoundaries.has(offset)
+      || !isWordCharacter(source[offset - 1])
+    );
+    const hasEndBoundary = (offset) => (
+      offset === source.length
+      || structuralBoundaries.has(offset)
+      || !isWordCharacter(source[offset])
+    );
     if (
       Number.isInteger(startOffset)
       && Number.isInteger(endOffset)
       && startOffset >= 0
       && endOffset > startOffset
       && endOffset <= source.length
-      && normalizedText(source.slice(startOffset, endOffset)).toLocaleLowerCase() === expected
-      && !isWordCharacter(source[startOffset - 1])
-      && !isWordCharacter(source[endOffset])
     ) {
-      return { startOffset, endOffset };
+      const anchoredText = source.slice(startOffset, endOffset);
+      const wordCharacters = Array.from(anchoredText.matchAll(/[\p{L}\p{N}]/gu));
+      if (wordCharacters.length > 0) {
+        const trimmedStart = startOffset + wordCharacters[0].index;
+        const finalCharacter = wordCharacters[wordCharacters.length - 1];
+        const trimmedEnd = startOffset + finalCharacter.index + finalCharacter[0].length;
+        if (
+          normalizedText(source.slice(trimmedStart, trimmedEnd)).toLocaleLowerCase() === expected
+          && hasStartBoundary(trimmedStart)
+          && hasEndBoundary(trimmedEnd)
+        ) {
+          return { startOffset: trimmedStart, endOffset: trimmedEnd };
+        }
+      }
     }
 
     const pattern = new RegExp(
-      "(^|[^\\p{L}\\p{N}_])(" + escapeRegExp(normalizedText(word)) + ")(?=$|[^\\p{L}\\p{N}_])",
-      "iu",
+      normalizedText(word).split(/\s+/).map(escapeRegExp).join("\\s+"),
+      "giu",
     );
-    const match = pattern.exec(source);
-    if (!match) {
-      return null;
+    let match = pattern.exec(source);
+    while (match) {
+      const resolvedStart = match.index;
+      const resolvedEnd = resolvedStart + match[0].length;
+      if (hasStartBoundary(resolvedStart) && hasEndBoundary(resolvedEnd)) {
+        return { startOffset: resolvedStart, endOffset: resolvedEnd };
+      }
+      match = pattern.exec(source);
     }
-    const resolvedStart = match.index + (match[1] || "").length;
-    return {
-      startOffset: resolvedStart,
-      endOffset: resolvedStart + match[2].length,
-    };
+    return null;
   }
 
   function sentenceForOffset(text, offset) {
     const source = String(text || "");
     const target = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, source.length));
-    const boundaryPattern = /[.!?][)"'\]]*\s+|[\n\r]+/g;
+    const boundaryPattern = /[.!?][)"'\]]*\s+/g;
     let start = 0;
     let end = source.length;
     let match = boundaryPattern.exec(source);
@@ -111,6 +133,34 @@
       cursor = nextCursor;
     }
     return null;
+  }
+
+  function textOffsetForPoint(nodes, targetNode, offset) {
+    if (!Number.isInteger(offset) || offset < 0) {
+      return null;
+    }
+    let cursor = 0;
+    for (const node of nodes) {
+      const length = String(node?.nodeValue || "").length;
+      if (node === targetNode) {
+        return offset <= length ? cursor + offset : null;
+      }
+      cursor += length;
+    }
+    return null;
+  }
+
+  function reserveUnsavedWords(words, keyForWord, savedKeys, pendingKeys) {
+    const reservations = [];
+    for (const word of words) {
+      const key = keyForWord(word);
+      if (savedKeys.has(key) || pendingKeys.has(key)) {
+        continue;
+      }
+      pendingKeys.add(key);
+      reservations.push({ word, key });
+    }
+    return reservations;
   }
 
   function contextMeaningFromFragment(fragment) {
@@ -160,11 +210,13 @@
   global.Reader3ReaderInteractions = {
     contextMeaningFromFragment,
     parseVocabularySelection,
+    reserveUnsavedWords,
     resolveWordOccurrence,
     savedWordAtPoint,
     sentenceForOffset,
     makeSavedWordInteractive,
     setTooltipVisible,
+    textOffsetForPoint,
     textPointAtOffset,
   };
 })(window);

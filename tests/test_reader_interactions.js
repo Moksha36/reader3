@@ -38,6 +38,36 @@ test("an occurrence anchor resolves a repeated word to the selected copy", () =>
   );
 });
 
+test("a structural DOM boundary keeps a PDF line-start anchor valid", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("he left. At duskhe returned.", "he", {
+      start_offset: 16,
+      end_offset: 18,
+    }, [16])),
+    { startOffset: 16, endOffset: 18 },
+  );
+});
+
+test("legacy anchors with surrounding whitespace return trimmed word offsets", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("Echo first. Echo again.", "echo", {
+      start_offset: 12,
+      end_offset: 17,
+    })),
+    { startOffset: 12, endOffset: 16 },
+  );
+});
+
+test("quoted phrases preserve their raw position while normalizing whitespace", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("hold on. “hold   on” now.", "hold on", {
+      start_offset: 9,
+      end_offset: 20,
+    })),
+    { startOffset: 10, endOffset: 19 },
+  );
+});
+
 test("a missing or stale anchor falls back to the first whole-word occurrence", () => {
   assert.deepEqual(
     plain(api.resolveWordOccurrence("Echo first. Echo second.", "echo", null)),
@@ -74,6 +104,13 @@ test("context sentence follows the selected repeated occurrence", () => {
   );
 });
 
+test("source newlines inside a paragraph behave like spaces in its sentence", () => {
+  assert.equal(
+    api.sentenceForOffset("Echo first. Echo\nsecond.", 12),
+    "Echo second.",
+  );
+});
+
 test("text offsets resolve across nodes created by earlier highlights", () => {
   const nodes = [{ nodeValue: "Echo first. " }, { nodeValue: "Echo second." }];
 
@@ -84,6 +121,29 @@ test("text offsets resolve across nodes created by earlier highlights", () => {
   assert.deepEqual(
     plain(api.textPointAtOffset(nodes, 16, "backward")),
     { nodeIndex: 1, offset: 4 },
+  );
+});
+
+test("text node points convert back to stable raw offsets", () => {
+  const first = { nodeValue: "Echo first. " };
+  const second = { nodeValue: "Echo second." };
+
+  assert.equal(api.textOffsetForPoint([first, second], second, 4), 16);
+  assert.equal(api.textOffsetForPoint([first, second], {}, 0), null);
+});
+
+test("pending word reservations prevent overlapping duplicate saves", () => {
+  const saved = new Set();
+  const pending = new Set();
+  const keyForWord = (word) => `page:${word.toLocaleLowerCase()}`;
+
+  assert.deepEqual(
+    plain(api.reserveUnsavedWords(["Echo"], keyForWord, saved, pending)),
+    [{ word: "Echo", key: "page:echo" }],
+  );
+  assert.deepEqual(
+    plain(api.reserveUnsavedWords(["Echo"], keyForWord, saved, pending)),
+    [],
   );
 });
 
