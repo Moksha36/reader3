@@ -113,6 +113,25 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertIsNotNone(card_back_rule)
         self.assertRegex(card_back_rule.group(1), r"overflow-y\s*:\s*auto")
 
+    def test_delete_submits_immediately_without_confirmation(self):
+        page = self.render_flashcards()
+        delete_form = page.select_one("#deleteForm")
+        rendered_scripts = "\n".join(
+            script.get_text("\n", strip=False)
+            for script in page.find_all("script")
+            if not script.get("src")
+        )
+
+        self.assertEqual(delete_form.get("method"), "post")
+        self.assertEqual(delete_form.get("action"), "/vocabulary/delete")
+        self.assertEqual(delete_form.select_one("#deleteWordId").get("value"), "7")
+        self.assertEqual(
+            delete_form.select_one('input[name="return_to"]').get("value"),
+            "/vocabulary/flashcards",
+        )
+        self.assertNotIn("window.confirm", rendered_scripts)
+        self.assertNotIn('deleteForm.addEventListener("submit"', rendered_scripts)
+
 
 class ReaderTemplateTests(unittest.TestCase):
     def render_reader(self) -> BeautifulSoup:

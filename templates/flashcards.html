@@ -876,7 +876,6 @@
             const deleteWordId = document.getElementById("deleteWordId");
             const againForm = document.getElementById("againForm");
             const memorizedForm = document.getElementById("memorizedForm");
-            const deleteForm = document.getElementById("deleteForm");
             const noteTextarea = document.getElementById("noteTextarea");
             const notePanelWord = document.getElementById("notePanelWord");
             const noteStatus = document.getElementById("noteStatus");
@@ -1063,13 +1062,6 @@
             window.addEventListener("pagehide", () => {
                 flushActiveNote();
                 window.Reader3Speech.stop();
-            });
-
-            deleteForm.addEventListener("submit", (event) => {
-                const word = currentCard().querySelector(".word").textContent.trim();
-                if (!window.confirm(`Delete "${word}" from your vocabulary?`)) {
-                    event.preventDefault();
-                }
             });
 
             document.addEventListener("keydown", (event) => {
