@@ -58,7 +58,9 @@ class PdfSupportTests(unittest.TestCase):
             server.clear_book_caches()
 
         self.assertEqual(reader.status_code, 200)
-        self.assertIn('id="pdf-page-host"', reader.text)
+        self.assertIn('id="pdf-page-1"', reader.text)
+        self.assertIn('id="pdf-page-2"', reader.text)
+        self.assertNotIn('id="prev-zone"', reader.text)
         self.assertIn("Page 2 / 2", reader.text)
         self.assertIn("pdf.min.mjs", reader.text)
         self.assertEqual(source.status_code, 200)

@@ -5,11 +5,13 @@ import json
 import csv
 import io
 import html
+import hashlib
 import shutil
 import tempfile
 import threading
 import uuid
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, unquote
 
@@ -38,6 +40,8 @@ load_dotenv()
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
+reader_script = Path(__file__).resolve().parent / "static" / "reader_interactions.js"
+templates.env.globals["reader_interactions_version"] = hashlib.sha256(reader_script.read_bytes()).hexdigest()
 app.mount("/static", StaticFiles(directory="static", check_dir=False), name="static")
 
 # Where are the processed book folders located?
@@ -144,6 +148,38 @@ class NewWordCreate(BaseModel):
     word: str
     ai_explanation: str = ""
     selection_anchor: Optional[dict] = None
+
+
+class AiNoteCreate(BaseModel):
+    book_id: str
+    chapter_index: int
+    page_number: int
+    selected_text: str
+    question: str = ""
+    context: str = ""
+    selection_anchor: Optional[dict] = None
+
+
+class ConceptCreate(BaseModel):
+    book_id: str
+    page_number: int
+    passage: str
+
+
+AI_NOTE_SYSTEM_PROMPT = (
+    "You are a reading assistant. The reader selected a passage from a book and asked a question about it. "
+    "Answer the question clearly and concisely, focusing on the selected passage and using the surrounding "
+    "context to interpret it. If the answer needs knowledge beyond the text, say so briefly. "
+    "Reply in the same language as the reader's question. "
+    "Write plain text only: no Markdown, no HTML, no headings. "
+    "Use short paragraphs, or a simple numbered list when it genuinely helps."
+)
+AI_NOTE_DEFAULT_QUESTION = "Explain this passage."
+AI_NOTE_MAX_SELECTION = 5000
+AI_NOTE_MAX_QUESTION = 2000
+AI_NOTE_MAX_CONTEXT = 6000
+ai_notes_table_ready = False
+concepts_table_ready = False
 
 
 class VocabularyToggle(BaseModel):
@@ -554,6 +590,119 @@ def ensure_new_words_table() -> bool:
         return False
 
 
+def ensure_ai_notes_table() -> bool:
+    global ai_notes_table_ready
+
+    if ai_notes_table_ready:
+        return True
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_notes (
+                        id BIGSERIAL PRIMARY KEY,
+                        book_id TEXT NOT NULL,
+                        chapter_index INTEGER NOT NULL,
+                        page_number INTEGER NOT NULL DEFAULT 1,
+                        selected_text TEXT NOT NULL,
+                        question TEXT NOT NULL DEFAULT '',
+                        answer TEXT NOT NULL DEFAULT '',
+                        selection_anchor JSONB,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS ai_notes_location_idx
+                    ON ai_notes (book_id, chapter_index, page_number)
+                    """
+                )
+            conn.commit()
+        ai_notes_table_ready = True
+        return True
+    except psycopg.Error as exc:
+        print(f"Could not initialize PostgreSQL ai_notes table: {exc}")
+        return False
+
+
+def ensure_concepts_table() -> bool:
+    global concepts_table_ready
+    if concepts_table_ready:
+        return True
+
+    try:
+        with get_db_connection() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS review_concepts (
+                    id BIGSERIAL PRIMARY KEY,
+                    book_id TEXT NOT NULL,
+                    book_title TEXT NOT NULL,
+                    page_number INTEGER NOT NULL CHECK (page_number > 0),
+                    page_label TEXT NOT NULL,
+                    passage TEXT NOT NULL,
+                    passage_hash BYTEA NOT NULL,
+                    UNIQUE (book_id, page_number, passage_hash)
+                )
+            """)
+            conn.execute("""
+                ALTER TABLE review_concepts
+                    ADD COLUMN IF NOT EXISTS ai_note_id BIGINT,
+                    ADD COLUMN IF NOT EXISTS question TEXT,
+                    ADD COLUMN IF NOT EXISTS answer TEXT
+            """)
+            conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS review_concepts_ai_note_idx
+                ON review_concepts (ai_note_id)
+            """)
+        concepts_table_ready = True
+        return True
+    except psycopg.Error as exc:
+        print(f"Could not initialize concept review: {exc}")
+        return False
+
+
+def answer_ai_note_question(selected_text: str, question: str, context: str) -> str:
+    if not openai_client:
+        return ""
+
+    parts = []
+    if context:
+        parts.append(f"Surrounding context:\n{context}")
+    parts.append(f"Selected passage:\n{selected_text}")
+    parts.append(f"Question:\n{question}")
+
+    try:
+        response = openai_client.responses.create(
+            model=TRANSLATION_MODEL,
+            input=[
+                {"role": "system", "content": AI_NOTE_SYSTEM_PROMPT},
+                {"role": "user", "content": "\n\n".join(parts)},
+            ],
+            text={"format": {"type": "text"}},
+        )
+    except OpenAIError as exc:
+        print(f"OpenAI AI note failed: {exc}")
+        return ""
+
+    return (response.output_text or "").strip()
+
+
+def ai_note_json(row) -> dict:
+    return {
+        "id": row[0],
+        "chapter_index": row[1],
+        "page_number": row[2],
+        "selected_text": row[3],
+        "question": row[4],
+        "answer": row[5],
+        "selection_anchor": row[6],
+        "created_at": row[7].isoformat(),
+    }
+
+
 def normalize_word(word: str) -> str:
     return " ".join(word.strip().split()).casefold()
 
@@ -918,6 +1067,8 @@ def paginate_book_cached(book_id: str) -> Optional[dict]:
 @app.on_event("startup")
 def startup() -> None:
     ensure_new_words_table()
+    ensure_ai_notes_table()
+    ensure_concepts_table()
 
 @lru_cache(maxsize=10)
 def load_book_cached(folder_name: str) -> Optional[Book]:
@@ -1002,6 +1153,15 @@ async def delete_book(book_id: str = Form(...)):
                 conn.commit()
         except psycopg.Error as exc:
             print(f"Could not delete saved words for {safe_book_id}: {exc}")
+
+    if ensure_ai_notes_table():
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM ai_notes WHERE book_id = %s", (safe_book_id,))
+                conn.commit()
+        except psycopg.Error as exc:
+            print(f"Could not delete AI notes for {safe_book_id}: {exc}")
 
     clear_book_caches()
     return RedirectResponse(url="/", status_code=303)
@@ -1265,6 +1425,203 @@ async def create_new_word(payload: NewWordCreate, background_tasks: BackgroundTa
         "memorized": row[6],
         "created_at": row[7].isoformat(),
     }
+
+
+@app.get("/api/ai-notes/{book_id}/{chapter_index}")
+def list_ai_notes(book_id: str, chapter_index: int, page_number: Optional[int] = None):
+    if not ensure_ai_notes_table():
+        raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
+
+    safe_book_id = os.path.basename(book_id)
+    query = """
+        SELECT id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+        FROM ai_notes
+        WHERE book_id = %s AND chapter_index = %s
+    """
+    params: list = [safe_book_id, chapter_index]
+    if page_number is not None:
+        query += " AND page_number = %s"
+        params.append(page_number)
+    query += " ORDER BY created_at ASC, id ASC"
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+            rows = cur.fetchall()
+
+    return {"book_id": safe_book_id, "chapter_index": chapter_index, "notes": [ai_note_json(row) for row in rows]}
+
+
+# Sync (not async) so FastAPI runs the blocking OpenAI call in its threadpool.
+@app.post("/api/ai-notes")
+def create_ai_note(payload: AiNoteCreate):
+    if not ensure_ai_notes_table():
+        raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
+    if not openai_client:
+        raise HTTPException(status_code=503, detail="OPENAI_API_KEY is not configured")
+
+    safe_book_id = os.path.basename(payload.book_id)
+    book = load_book_cached(safe_book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    if payload.chapter_index < 0 or payload.chapter_index >= len(book.spine):
+        raise HTTPException(status_code=404, detail="Chapter not found")
+    if payload.page_number < 1:
+        raise HTTPException(status_code=400, detail="Page number must be positive")
+
+    selected_text = payload.selected_text.strip()
+    if not selected_text:
+        raise HTTPException(status_code=400, detail="Selected text cannot be empty")
+    if len(selected_text) > AI_NOTE_MAX_SELECTION:
+        raise HTTPException(status_code=400, detail="Selection is too long")
+    question = payload.question.strip() or AI_NOTE_DEFAULT_QUESTION
+    if len(question) > AI_NOTE_MAX_QUESTION:
+        raise HTTPException(status_code=400, detail="Question is too long")
+    context = payload.context.strip()[:AI_NOTE_MAX_CONTEXT]
+
+    answer = answer_ai_note_question(selected_text, question, context)
+    if not answer:
+        raise HTTPException(status_code=502, detail="The AI could not answer right now. Please try again.")
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ai_notes (
+                    book_id, chapter_index, page_number, selected_text, question, answer, selection_anchor
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                RETURNING id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+                """,
+                (
+                    safe_book_id,
+                    payload.chapter_index,
+                    payload.page_number,
+                    selected_text,
+                    question,
+                    answer,
+                    json.dumps(payload.selection_anchor) if payload.selection_anchor else None,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+
+    return ai_note_json(row)
+
+
+@app.delete("/api/ai-notes/{note_id}")
+def delete_ai_note(note_id: int):
+    if not ensure_ai_notes_table():
+        raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ai_notes WHERE id = %s RETURNING id", (note_id,))
+            deleted = cur.fetchone()
+        conn.commit()
+
+    if not deleted:
+        raise HTTPException(status_code=404, detail="AI note not found")
+    return {"ok": True, "id": note_id}
+
+
+@app.post("/api/concepts")
+def save_concept(payload: ConceptCreate):
+    passage = payload.passage.strip()
+    if not passage or len(passage) > 20_000:
+        raise HTTPException(status_code=400, detail="Select between 1 and 20,000 characters to save.")
+
+    book_id = os.path.basename(payload.book_id)
+    paginated = paginate_book_cached(book_id)
+    if not paginated or not 1 <= payload.page_number <= len(paginated["pages"]):
+        raise HTTPException(status_code=404, detail="Page not found")
+    book = load_book_cached(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    if not ensure_concepts_table():
+        raise HTTPException(status_code=503, detail="Concept Review is unavailable.")
+
+    page_type = "Page" if book_format(book) == "pdf" else "Section"
+    with get_db_connection() as conn:
+        result = conn.execute(
+            """
+            INSERT INTO review_concepts (book_id, book_title, page_number, page_label, passage, passage_hash)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (book_id, page_number, passage_hash) DO NOTHING
+            """,
+            (
+                book_id, book.metadata.title, payload.page_number,
+                f"{page_type} {payload.page_number}", passage,
+                hashlib.sha256(passage.encode("utf-8")).digest(),
+            ),
+        )
+        return {"saved": result.rowcount == 1}
+
+
+@app.post("/api/ai-notes/{note_id}/review")
+def review_ai_note(note_id: int, page_number: int):
+    if not ensure_ai_notes_table() or not ensure_concepts_table():
+        raise HTTPException(status_code=503, detail="Concept Review is unavailable.")
+
+    with get_db_connection() as conn:
+        note = conn.execute("""
+            SELECT book_id, chapter_index, page_number, selected_text, question, answer
+            FROM ai_notes WHERE id = %s FOR SHARE
+        """, (note_id,)).fetchone()
+        if not note:
+            raise HTTPException(status_code=404, detail="AI note not found.")
+
+        book_id, chapter, note_page, passage, question, answer = note
+        book = load_book_cached(book_id)
+        paginated = paginate_book_cached(book_id)
+        if not book or not paginated:
+            raise HTTPException(status_code=404, detail="Book not found.")
+
+        if book_format(book) == "pdf":
+            page, label = note_page, f"Page {note_page}"
+        else:
+            pages = paginated["pages"]
+            if 1 <= page_number <= len(pages) and pages[page_number - 1]["chapter_index"] == chapter:
+                page = page_number
+            else:
+                page = next((i for i, section in enumerate(pages, 1) if section["chapter_index"] == chapter), 1)
+            label = f"Section {page}"
+
+        saved = conn.execute("""
+            INSERT INTO review_concepts
+                (book_id, book_title, page_number, page_label, passage, passage_hash, ai_note_id, question, answer)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+        """, (
+            book_id, book.metadata.title, page, label, passage,
+            hashlib.sha256(f"\0ai-note:{note_id}".encode()).digest(), note_id, question, answer,
+        ))
+        return {"saved": saved.rowcount == 1}
+
+
+@app.get("/concepts", response_class=HTMLResponse)
+def concept_review(request: Request):
+    if not ensure_concepts_table():
+        raise HTTPException(status_code=503, detail="Concept Review is unavailable.")
+    with get_db_connection() as conn:
+        rows = conn.execute("""
+            SELECT book_id, book_title, page_number, page_label, passage, question, answer
+            FROM review_concepts
+            ORDER BY id DESC
+        """).fetchall()
+    books = list_books_index()
+    concepts = [{
+        "book_title": title,
+        "page_label": label,
+        "passage": passage,
+        "question": question,
+        "answer": answer,
+        "source_url": f"/read/{quote(book_id, safe='')}?page={page}" if book_id in books else None,
+    } for book_id, title, page, label, passage, question, answer in rows]
+    return templates.TemplateResponse(
+        request, "concepts.html", {"concepts": concepts},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/vocabulary", response_class=HTMLResponse)

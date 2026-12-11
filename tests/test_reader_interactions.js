@@ -13,6 +13,37 @@ const window = {};
 vm.runInNewContext(source, { window });
 const api = window.Reader3ReaderInteractions;
 
+test("identifies a repeated PDF column gutter but ignores a full-width page", () => {
+  const twoColumns = Array.from({ length: 12 }, (_, row) => [
+    { left: 52, right: 448, top: 50 + row * 20, bottom: 64 + row * 20 },
+    { left: 472, right: 875, top: 50 + row * 20, bottom: 64 + row * 20 },
+  ]).flat();
+  const heading = { left: 52, right: 875, top: 10, bottom: 30 };
+  const gutter = api.pdfColumnGutter([heading, ...twoColumns], 920);
+  assert.ok(gutter > 448 && gutter < 472);
+  const fullWidth = twoColumns.filter((_, index) => index % 2 === 0)
+    .map((line) => ({ ...line, right: 875 }));
+  assert.equal(api.pdfColumnGutter(fullWidth, 920), null);
+});
+
+test("replacing a book's bookmark leaves other books' bookmarks intact", () => {
+  const entries = new Map();
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  };
+  const first = { page: 1, anchor: { quote: "Opening line", start_offset: 0, end_offset: 12 } };
+  const replacement = { page: 3, anchor: { quote: "New line", start_offset: 15, end_offset: 23 } };
+
+  assert.equal(api.readBookmark(storage, "first"), null);
+  api.writeBookmark(storage, "first", first);
+  api.writeBookmark(storage, "second", first);
+  api.writeBookmark(storage, "first", replacement);
+
+  assert.deepEqual(plain(api.readBookmark(storage, "first")), replacement);
+  assert.deepEqual(plain(api.readBookmark(storage, "second")), first);
+});
+
 test("punctuation around a selected phrase does not discard its last word", () => {
   assert.deepEqual(
     plain(api.parseVocabularySelection("hold on.")),
@@ -246,3 +277,25 @@ function fakeElement() {
     },
   };
 }
+
+test("an AI note passage resolves from its anchor even across block boundaries", () => {
+  const text = "First line ends here.Second line starts here. Echo.";
+  assert.deepEqual(
+    plain(api.resolveTextOccurrence(text, "ends here. Second line", { start_offset: 11, end_offset: 32 })),
+    { startOffset: 11, endOffset: 32 },
+  );
+});
+
+test("an AI note passage falls back to the closest text match when offsets drift", () => {
+  const text = "Echo one. Filler text. Echo one.";
+  assert.deepEqual(
+    plain(api.resolveTextOccurrence(text, "Echo one", { start_offset: 20, end_offset: 28 })),
+    { startOffset: 23, endOffset: 31 },
+  );
+  assert.equal(api.resolveTextOccurrence(text, "missing words", null), null);
+});
+
+test("AI note context is clipped around the selection", () => {
+  assert.equal(api.contextAroundOffsets("aaaa  bbbb  cccc", 6, 10, 2), "bbbb");
+  assert.equal(api.contextAroundOffsets("abc", 0, 3, 100), "abc");
+});

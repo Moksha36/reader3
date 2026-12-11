@@ -58,8 +58,13 @@
         .controls-right {
             display: flex;
             align-items: center;
+            flex-wrap: wrap;
             gap: 0.75rem;
             pointer-events: auto;
+        }
+
+        .controls-right {
+            justify-content: flex-end;
         }
 
         .control-btn,
@@ -275,6 +280,16 @@
             outline-offset: 2px;
         }
 
+        .pdf-reader .page-stage {
+            padding-inline: 0;
+        }
+
+        .pdf-reader .pdf-content {
+            display: grid;
+            gap: 0.85rem;
+            padding: 0;
+        }
+
         .pdf-page-host {
             --scale-factor: 1;
             --user-unit: 1;
@@ -283,12 +298,17 @@
             --scale-round-y: 1px;
             position: relative;
             margin: 0 auto;
+            width: min(100%, 920px);
+            aspect-ratio: var(--pdf-page-ratio, 8.5 / 11);
+            scroll-margin-top: 5.5rem;
             background: #fff;
             box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48);
         }
 
         .pdf-page-host canvas {
             display: block;
+            position: absolute;
+            inset: 0;
         }
 
         .pdf-page-host .textLayer {
@@ -297,6 +317,16 @@
 
         .pdf-page-host .textLayer ::selection {
             background: rgba(42, 140, 255, 0.5);
+        }
+
+        ::highlight(reader3-bookmark) {
+            background-color: #78f4b5;
+            color: #102019;
+        }
+
+        .pdf-page-host .textLayer ::highlight(reader3-bookmark) {
+            background-color: rgba(0, 232, 119, 0.52);
+            color: transparent;
         }
 
         .pdf-highlight-layer {
@@ -315,6 +345,176 @@
             background: rgba(255, 213, 0, 0.62);
             box-shadow: 0 0 0 1px rgba(255, 238, 105, 0.22);
             pointer-events: none;
+        }
+
+        .ai-note {
+            background: rgba(126, 172, 255, 0.16);
+            box-shadow: inset 0 -2px 0 rgba(126, 172, 255, 0.55);
+            cursor: help;
+        }
+
+        .pdf-ai-note {
+            position: absolute;
+            box-sizing: border-box;
+            border-bottom: 2px solid rgba(40, 100, 220, 0.85);
+            background: rgba(90, 150, 255, 0.22);
+            pointer-events: none;
+        }
+
+        .ai-note-panel {
+            position: fixed;
+            z-index: 61;
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+            width: min(460px, calc(100vw - 2rem));
+            max-height: min(72vh, 640px);
+            overflow-y: auto;
+            padding: 1rem 1.1rem 1.1rem;
+            border: 1px solid rgba(126, 172, 255, 0.28);
+            border-radius: 18px;
+            background: rgba(10, 10, 12, 0.96);
+            color: var(--text);
+            font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-size: 0.92rem;
+            line-height: 1.5;
+            box-shadow: var(--shadow);
+            backdrop-filter: blur(18px);
+        }
+
+        .ai-note-panel[hidden] {
+            display: none;
+        }
+
+        .ai-note-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+
+        .ai-note-label,
+        .ai-note-section-title {
+            color: #a9c6ff;
+            font-size: 0.74rem;
+            font-weight: 700;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+        }
+
+        .ai-note-header-actions {
+            display: flex;
+            gap: 0.4rem;
+        }
+
+        .ai-note-icon-btn,
+        .ai-note-ask {
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text);
+            font: inherit;
+            font-size: 0.8rem;
+            padding: 0.3rem 0.75rem;
+            cursor: pointer;
+        }
+
+        .ai-note-icon-btn:hover,
+        .ai-note-icon-btn:focus-visible {
+            border-color: rgba(255, 255, 255, 0.3);
+            outline: none;
+        }
+
+        .ai-note-ask {
+            border-color: rgba(126, 172, 255, 0.45);
+            background: rgba(126, 172, 255, 0.16);
+            color: #dbe7ff;
+            padding: 0.45rem 1rem;
+        }
+
+        .ai-note-ask:disabled {
+            opacity: 0.55;
+            cursor: progress;
+        }
+
+        .ai-note-quote {
+            margin: 0;
+            padding: 0.1rem 0 0.1rem 0.75rem;
+            border-left: 2px solid rgba(126, 172, 255, 0.5);
+            color: var(--muted);
+            font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+            font-size: 0.95rem;
+            max-height: 7.5em;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 5;
+            -webkit-box-orient: vertical;
+        }
+
+        .ai-note-section {
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .ai-note-section[hidden],
+        .ai-note-section [hidden] {
+            display: none;
+        }
+
+        .ai-note-question-input {
+            width: 100%;
+            min-height: 4.5em;
+            resize: vertical;
+            padding: 0.6rem 0.7rem;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text);
+            font: inherit;
+        }
+
+        .ai-note-question-input:focus {
+            border-color: rgba(126, 172, 255, 0.55);
+            outline: none;
+        }
+
+        .ai-note-question-text,
+        .ai-note-answer {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .ai-note-question-text {
+            color: #fffdf8;
+            font-weight: 600;
+        }
+
+        .ai-note-answer {
+            color: rgba(250, 248, 244, 0.92);
+        }
+
+        .ai-note-answer.is-loading {
+            color: var(--muted);
+            font-style: italic;
+        }
+
+        .ai-note-answer.is-error {
+            color: #ffb4b4;
+        }
+
+        .ai-note-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+
+        .ai-note-hint {
+            color: var(--muted);
+            font-size: 0.78rem;
         }
 
         .pdf-loading {
@@ -453,7 +653,7 @@
         }
 
         .reader-toast {
-            position: absolute;
+            position: fixed;
             top: clamp(4.8rem, 8vw, 6.3rem);
             right: clamp(1rem, 2vw, 1.5rem);
             z-index: 24;
@@ -565,7 +765,7 @@
         }
     </style>
 </head>
-<body>
+<body{% if book_format == "pdf" %} class="pdf-reader"{% endif %}>
     <div class="reader-shell">
         <div class="top-bar">
             <div class="controls-left">
@@ -574,7 +774,11 @@
             </div>
             <div class="controls-right">
                 <button type="button" class="control-btn is-accent" id="save-word-btn">New Words</button>
+                <button type="button" class="control-btn is-accent" id="ai-note-btn">AI Note</button>
+                <button type="button" class="control-btn" id="bookmark-btn">Bookmark</button>
+                <button type="button" class="control-btn is-accent" id="save-concept-btn">Save Concept</button>
                 <a href="/vocabulary/flashcards?book_id={{ book_id|urlencode }}" class="home-link">Flashcards</a>
+                <a href="/concepts" class="home-link">Concept Review</a>
                 <a href="/vocabulary/export?book_id={{ book_id|urlencode }}" class="home-link">Export CSV</a>
             </div>
         </div>
@@ -600,7 +804,7 @@
                     {% set target_page = toc_page_map.get(item.file_href) %}
                     <li class="toc-item">
                         {% if target_page %}
-                            <a href="/read/{{ book_id|urlencode }}?page={{ target_page }}" class="toc-link {% if current_page == target_page %}active{% endif %}">
+                            <a href="/read/{{ book_id|urlencode }}?page={{ target_page }}" {% if book_format == "pdf" %}data-pdf-page="{{ target_page }}"{% endif %} class="toc-link {% if current_page == target_page %}active{% endif %}">
                                 {{ item.title }}
                             </a>
                         {% else %}
@@ -623,26 +827,23 @@
             <div class="page-card" id="page-card">
                 <article class="book-content{% if book_format == 'pdf' %} pdf-content{% endif %}" id="book-content">
                     {% if book_format == "pdf" %}
+                        {% for page_number in range(1, total_pages + 1) %}
                         <section
                             class="book-section pdf-page-host"
-                            id="pdf-page-host"
-                            data-chapter-index="{{ current_chapter_index }}"
-                            data-chapter-href="page-{{ current_page }}"
+                            id="pdf-page-{{ page_number }}"
+                            data-page-number="{{ page_number }}"
+                            data-chapter-index="{{ page_number - 1 }}"
+                            aria-label="PDF page {{ page_number }}"
                         >
-                            <div class="pdf-loading" id="pdf-loading">Loading PDF page…</div>
-                            <div class="pdf-text-warning" id="pdf-text-warning" hidden>
-                                This page has no selectable text. It can be read visually, but highlighting and translation require an OCR-processed PDF.
-                            </div>
-                            <canvas id="pdf-canvas" aria-label="PDF page {{ current_page }}"></canvas>
-                            <div class="textLayer" id="pdf-text-layer"></div>
-                            <div class="pdf-highlight-layer" id="pdf-highlight-layer"></div>
                         </section>
+                        {% endfor %}
                     {% else %}
                         {{ current_page_html | safe }}
                     {% endif %}
                 </article>
             </div>
 
+            {% if book_format != "pdf" %}
             <div class="page-nav" aria-hidden="true">
                 {% if prev_page %}
                     <a href="/read/{{ book_id|urlencode }}?page={{ prev_page }}" class="nav-zone prev" id="prev-zone">
@@ -664,6 +865,7 @@
                     </div>
                 {% endif %}
             </div>
+            {% endif %}
         </main>
 
         <div class="status-bar">
@@ -687,10 +889,39 @@
             <div class="meaning-tooltip-title">Context meaning</div>
             <div class="meaning-tooltip-text" id="meaning-tooltip-text"></div>
         </div>
+        <div class="ai-note-panel" id="ai-note-panel" role="dialog" aria-label="AI note" hidden>
+            <div class="ai-note-header">
+                <span class="ai-note-label">AI Note</span>
+                <div class="ai-note-header-actions">
+                    <button type="button" class="ai-note-icon-btn" id="ai-note-review" hidden>Review</button>
+                    <button type="button" class="ai-note-icon-btn" id="ai-note-delete" hidden>Delete</button>
+                    <button type="button" class="ai-note-icon-btn" id="ai-note-close" aria-label="Close AI note">Close</button>
+                </div>
+            </div>
+            <blockquote class="ai-note-quote" id="ai-note-quote"></blockquote>
+            <section class="ai-note-section">
+                <div class="ai-note-section-title">Question</div>
+                <textarea
+                    class="ai-note-question-input"
+                    id="ai-note-question"
+                    rows="3"
+                    placeholder="Ask anything about the selected text… (leave empty to just explain it)"
+                ></textarea>
+                <div class="ai-note-question-text" id="ai-note-question-text" hidden></div>
+                <div class="ai-note-actions" id="ai-note-actions">
+                    <span class="ai-note-hint">⌘/Ctrl + Enter to ask</span>
+                    <button type="button" class="ai-note-ask" id="ai-note-ask">Ask AI</button>
+                </div>
+            </section>
+            <section class="ai-note-section" id="ai-note-answer-section" hidden>
+                <div class="ai-note-section-title">AI explanation</div>
+                <div class="ai-note-answer" id="ai-note-answer" aria-live="polite"></div>
+            </section>
+        </div>
     </div>
 
     <script src="/static/speech.js"></script>
-    <script src="/static/reader_interactions.js"></script>
+    <script src="/static/reader_interactions.js?v={{ reader_interactions_version }}"></script>
     <script>
         const body = document.body;
         const bookContent = document.getElementById("book-content");
@@ -706,7 +937,7 @@
         const meaningTooltipWord = document.getElementById("meaning-tooltip-word");
         const meaningTooltipText = document.getElementById("meaning-tooltip-text");
         const meaningTooltipPronounce = document.getElementById("meaning-tooltip-pronounce");
-        const bookId = "{{ book_id }}";
+        const bookId = {{ book_id | tojson }};
         const currentPage = {{ current_page }};
         const currentChapterIndex = {{ current_chapter_index }};
         const isPdf = {{ (book_format == "pdf") | tojson }};
@@ -732,10 +963,10 @@
             body.classList.toggle("sidebar-open");
         }
 
-        function rememberReadingPosition() {
+        function rememberReadingPosition(page = currentPage) {
             try {
                 window.localStorage.setItem(progressStorageKey, JSON.stringify({
-                    page: currentPage,
+                    page,
                     updated_at: Date.now()
                 }));
             } catch (error) {
@@ -878,7 +1109,7 @@
             const endOffset = nodeEndOffset ?? endRange.toString().length;
             const cleanQuote = cleanText(quote);
             return {
-                page: isPdf ? currentPage : currentVocabularyPage,
+                page: isPdf ? Number(textScope.closest(".pdf-page-host").dataset.pageNumber) : currentVocabularyPage,
                 quote: cleanQuote,
                 start_offset: startOffset,
                 end_offset: endOffset,
@@ -904,11 +1135,95 @@
             return null;
         }
 
+        let pdfSelectionDrag = null;
+
+        function startPdfSelectionDrag(event) {
+            if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+                return;
+            }
+            const layer = event.target.closest(".textLayer");
+            const caret = layer && pdfCaretRangeAtPoint(event.clientX, event.clientY);
+            if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE || !layer.contains(caret.startContainer)) {
+                return;
+            }
+
+            const origin = layer.getBoundingClientRect();
+            const runs = [];
+            for (const span of layer.querySelectorAll("span")) {
+                const node = span.firstChild;
+                if (node?.nodeType !== Node.TEXT_NODE || !node.data.trim()) {
+                    continue;
+                }
+                const rect = span.getBoundingClientRect();
+                if (rect.width < 1 || rect.height < 1) {
+                    continue;
+                }
+                runs.push({
+                    node,
+                    left: rect.left - origin.left, right: rect.right - origin.left,
+                    top: rect.top - origin.top, bottom: rect.bottom - origin.top,
+                });
+            }
+            const gutter = window.Reader3ReaderInteractions.pdfColumnGutter(runs, origin.width);
+            const firstRun = runs.find((run) => run.node === caret.startContainer);
+            if (gutter === null || !firstRun || (firstRun.left < gutter && firstRun.right > gutter)) {
+                return;
+            }
+
+            const column = firstRun.right <= gutter
+                ? runs.filter((run) => run.right <= gutter)
+                : runs.filter((run) => run.left >= gutter);
+            pdfSelectionDrag = {
+                layer, column, node: caret.startContainer, offset: caret.startOffset,
+                startX: event.clientX, startY: event.clientY, moved: false,
+            };
+            window.getSelection()?.removeAllRanges();
+            event.preventDefault();
+        }
+
+        function extendPdfSelectionDrag(event) {
+            const drag = pdfSelectionDrag;
+            if (!drag || !(event.buttons & 1)) {
+                pdfSelectionDrag = null;
+                return;
+            }
+            if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) {
+                return;
+            }
+            drag.moved = true;
+
+            const origin = drag.layer.getBoundingClientRect();
+            const x = event.clientX - origin.left;
+            const y = event.clientY - origin.top;
+            let nearest = null;
+            let bestDistance = Infinity;
+            for (const run of drag.column) {
+                const vertical = Math.max(run.top - y, y - run.bottom, 0);
+                const horizontal = Math.max(run.left - x, x - run.right, 0);
+                const distance = vertical * (origin.width + 1) + horizontal;
+                if (distance < bestDistance) {
+                    nearest = run;
+                    bestDistance = distance;
+                }
+            }
+            if (!nearest) {
+                return;
+            }
+
+            const hitX = Math.max(nearest.left + 0.25, Math.min(x, nearest.right - 0.25));
+            const hitY = (nearest.top + nearest.bottom) / 2;
+            const caret = pdfCaretRangeAtPoint(origin.left + hitX, origin.top + hitY);
+            const offset = caret?.startContainer === nearest.node
+                ? caret.startOffset
+                : (x < (nearest.left + nearest.right) / 2 ? 0 : nearest.node.length);
+            window.getSelection()?.setBaseAndExtent(drag.node, drag.offset, nearest.node, offset);
+        }
+
         function selectPdfWordAtPoint(event) {
             if (!isPdf) {
                 return;
             }
-            const textLayer = document.getElementById("pdf-text-layer");
+            const textLayer = event.target.closest(".textLayer");
             const caretRange = pdfCaretRangeAtPoint(event.clientX, event.clientY);
             if (!textLayer || !caretRange || !textLayer.contains(caretRange.startContainer)) {
                 return;
@@ -957,9 +1272,8 @@
             return range;
         }
 
-        function drawPdfHighlight(range, entry, key) {
-            const host = document.getElementById("pdf-page-host");
-            const layer = document.getElementById("pdf-highlight-layer");
+        function drawPdfHighlight(host, range, entry, key) {
+            const layer = host.querySelector(".pdf-highlight-layer");
             if (!host || !layer || !range) {
                 return;
             }
@@ -974,22 +1288,27 @@
                 mark.dataset.key = key;
                 mark.dataset.hasMeaning = savedWordEntries.get(key)?.meaning ? "true" : "false";
                 window.Reader3ReaderInteractions.makeSavedWordInteractive(mark, entry.word);
-                mark.style.left = (rect.left - hostRect.left) + "px";
-                mark.style.top = (rect.top - hostRect.top) + "px";
-                mark.style.width = rect.width + "px";
-                mark.style.height = rect.height + "px";
+                positionPdfMark(mark, rect, hostRect);
                 layer.appendChild(mark);
             }
         }
 
+        function positionPdfMark(mark, rect, hostRect) {
+            mark.style.left = 100 * (rect.left - hostRect.left) / hostRect.width + "%";
+            mark.style.top = 100 * (rect.top - hostRect.top) / hostRect.height + "%";
+            mark.style.width = 100 * rect.width / hostRect.width + "%";
+            mark.style.height = 100 * rect.height / hostRect.height + "%";
+        }
+
         function highlightPdfEntry(entry, chapterIndex = currentChapterIndex) {
-            const layer = document.getElementById("pdf-text-layer");
+            const pageNumber = entry.page_number ?? currentVocabularyPage;
+            const host = pdfPageHost(pageNumber);
+            const layer = host?.querySelector(".textLayer");
             if (!layer) {
                 return;
             }
-            const pageNumber = entry.page_number ?? currentVocabularyPage;
             const key = savedWordKey(chapterIndex, pageNumber, entry.word);
-            const highlightLayer = document.getElementById("pdf-highlight-layer");
+            const highlightLayer = host.querySelector(".pdf-highlight-layer");
             if (hasHighlightedKey(highlightLayer, key)) {
                 savedWords.add(key);
                 return;
@@ -1005,7 +1324,7 @@
             );
 
             if (occurrence) {
-                drawPdfHighlight(rangeFromOffsets(layer, occurrence.startOffset, occurrence.endOffset), entry, key);
+                drawPdfHighlight(host, rangeFromOffsets(layer, occurrence.startOffset, occurrence.endOffset), entry, key);
                 savedWords.add(key);
             }
         }
@@ -1128,8 +1447,8 @@
             meaningTooltipHideTimer = window.setTimeout(hideMeaningTooltip, 160);
         }
 
-        async function refreshSavedWordMeanings() {
-            const fetchKey = String(currentChapterIndex);
+        async function refreshSavedWordMeanings(chapterIndex) {
+            const fetchKey = String(chapterIndex);
             if (explanationFetches.has(fetchKey)) {
                 return explanationFetches.get(fetchKey);
             }
@@ -1138,7 +1457,7 @@
                 "/api/new-words/"
                 + encodeURIComponent(bookId)
                 + "/"
-                + currentChapterIndex
+                + chapterIndex
             )
                 .then((response) => {
                     if (!response.ok) {
@@ -1148,7 +1467,7 @@
                 })
                 .then((payload) => {
                     for (const entry of payload.words) {
-                        rememberSavedWordEntry(entry, currentChapterIndex);
+                        rememberSavedWordEntry(entry, chapterIndex);
                     }
                     refreshHighlightedWordMetadata();
                     return payload;
@@ -1177,7 +1496,8 @@
                 return;
             }
 
-            await refreshSavedWordMeanings();
+            const chapterIndex = isPdf ? Number(target.closest(".pdf-page-host").dataset.chapterIndex) : currentChapterIndex;
+            await refreshSavedWordMeanings(chapterIndex);
             if (activeMeaningTarget === target) {
                 showMeaningTooltip(target, savedWordEntries.get(key) || fallbackEntry);
             }
@@ -1211,9 +1531,7 @@
                 return null;
             }
 
-            const textScope = isPdf
-                ? document.getElementById("pdf-text-layer")
-                : bookContent;
+            const textScope = readerTextScope(range);
             const sectionText = textScope?.textContent || "";
             if (!cleanText(sectionText)) {
                 return null;
@@ -1229,20 +1547,20 @@
                 words: finalWords,
                 sentence,
                 chapterIndex: parseInt(section.dataset.chapterIndex, 10),
-                pageNumber: currentVocabularyPage,
+                pageNumber: selectionAnchor?.page ?? currentVocabularyPage,
                 section,
                 isPhrase,
                 selectionAnchor,
             };
         }
 
-        async function loadSavedWords() {
+        async function loadSavedWords(chapterIndex = currentChapterIndex) {
             try {
                 const response = await fetch(
                     "/api/new-words/"
                     + encodeURIComponent(bookId)
                     + "/"
-                    + currentChapterIndex
+                    + chapterIndex
                 );
                 if (!response.ok) {
                     console.warn("Saved words could not be loaded.", response.status);
@@ -1251,9 +1569,9 @@
 
                 const payload = await response.json();
                 for (const entry of payload.words) {
-                    rememberSavedWordEntry(entry, currentChapterIndex);
+                    rememberSavedWordEntry(entry, chapterIndex);
                     if (isPdf) {
-                        highlightPdfEntry(entry, currentChapterIndex);
+                        highlightPdfEntry(entry, chapterIndex);
                     } else {
                         highlightWord(
                             entry.word,
@@ -1358,6 +1676,558 @@
             }
         }
 
+        function pdfPageHost(page) {
+            return document.getElementById("pdf-page-" + page);
+        }
+
+        function readerTextScope(range) {
+            if (!isPdf) {
+                return bookContent;
+            }
+            const ancestor = range?.commonAncestorContainer;
+            const element = ancestor?.nodeType === Node.TEXT_NODE ? ancestor.parentElement : ancestor;
+            return element?.closest(".textLayer");
+        }
+
+        const saveConceptButton = document.getElementById("save-concept-btn");
+        saveConceptButton.addEventListener("mousedown", (event) => event.preventDefault());
+        saveConceptButton.addEventListener("click", async () => {
+            const selection = window.getSelection();
+            const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+            const scope = readerTextScope(range);
+            const passage = selection?.toString().trim();
+            if (!passage || !range || !scope?.contains(range.commonAncestorContainer)) {
+                showToast("Select a passage in the book, then click Save Concept.", true);
+                return;
+            }
+
+            const pageNumber = isPdf ? Number(scope.closest(".pdf-page-host").dataset.pageNumber) : currentPage;
+            saveConceptButton.disabled = true;
+            try {
+                const response = await fetch("/api/concepts", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ book_id: bookId, page_number: pageNumber, passage }),
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(typeof result.detail === "string" ? result.detail : "Could not save the concept.");
+                }
+                if (selection.rangeCount && selection.getRangeAt(0) === range) {
+                    selection.removeAllRanges();
+                }
+                showToast(result.saved ? "Saved to Concept Review." : "Already in Concept Review.");
+            } catch (error) {
+                showToast(error.message || "Could not save the concept.", true);
+            } finally {
+                saveConceptButton.disabled = false;
+            }
+        });
+
+        const bookmarkButton = document.getElementById("bookmark-btn");
+        const bookmarkHighlights = window.CSS?.highlights;
+        let bookmark = null;
+
+        function renderBookmark() {
+            bookmarkHighlights?.delete("reader3-bookmark");
+            const scope = isPdf ? pdfPageHost(bookmark?.page)?.querySelector(".textLayer") : bookContent;
+            if (!bookmarkHighlights || !scope || !bookmark?.anchor || (!isPdf && bookmark.page !== currentPage)) {
+                return;
+            }
+            const fullText = textNodesForOffsets(scope).map((node) => node.nodeValue).join("");
+            const occurrence = window.Reader3ReaderInteractions.resolveTextOccurrence(
+                fullText, bookmark.anchor.quote, bookmark.anchor
+            );
+            if (!occurrence) {
+                return;
+            }
+            const range = rangeFromOffsets(scope, occurrence.startOffset, occurrence.endOffset);
+            if (range) {
+                const highlight = new Highlight(range);
+                highlight.priority = 1;
+                bookmarkHighlights.set("reader3-bookmark", highlight);
+            }
+        }
+
+        function loadBookmark() {
+            try {
+                bookmark = window.Reader3ReaderInteractions.readBookmark(window.localStorage, bookId);
+            } catch {
+                bookmark = null;
+            }
+            renderBookmark();
+        }
+
+        // Keep the native selection in place while clicking the toolbar button.
+        bookmarkButton.addEventListener("mousedown", (event) => event.preventDefault());
+        bookmarkButton.addEventListener("click", () => {
+            const selection = window.getSelection();
+            const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+            const scope = readerTextScope(range);
+            const quote = selection?.toString().trim();
+            if (!range || range.collapsed || !quote || !scope?.contains(range.commonAncestorContainer)) {
+                showToast("Select text in the book to bookmark.", true);
+                return;
+            }
+            if (!bookmarkHighlights) {
+                showToast("This browser cannot display bookmark highlights.", true);
+                return;
+            }
+            const anchor = selectionAnchorForRange(range, scope, quote);
+            if (!anchor || anchor.end_offset <= anchor.start_offset) {
+                showToast("Could not bookmark the selected text.", true);
+                return;
+            }
+            const nextBookmark = { page: isPdf ? anchor.page : currentPage, anchor };
+            try {
+                window.Reader3ReaderInteractions.writeBookmark(window.localStorage, bookId, nextBookmark);
+            } catch {
+                showToast("Could not save the bookmark in this browser.", true);
+                return;
+            }
+            bookmark = nextBookmark;
+            selection.removeAllRanges();
+            renderBookmark();
+            showToast("Bookmark saved.");
+        });
+
+        // ---------- AI notes ----------
+        const aiNoteButton = document.getElementById("ai-note-btn");
+        const aiNotePanel = document.getElementById("ai-note-panel");
+        const aiNoteQuote = document.getElementById("ai-note-quote");
+        const aiNoteQuestion = document.getElementById("ai-note-question");
+        const aiNoteQuestionText = document.getElementById("ai-note-question-text");
+        const aiNoteActions = document.getElementById("ai-note-actions");
+        const aiNoteAsk = document.getElementById("ai-note-ask");
+        const aiNoteAnswerSection = document.getElementById("ai-note-answer-section");
+        const aiNoteAnswer = document.getElementById("ai-note-answer");
+        const aiNoteReview = document.getElementById("ai-note-review");
+        const aiNoteDelete = document.getElementById("ai-note-delete");
+        const aiNoteClose = document.getElementById("ai-note-close");
+        const aiNotes = new Map();
+        let aiNoteDraft = null;
+        // "compose": typing a question; "pinned": stays until closed; "hover": follows the pointer.
+        let aiNoteMode = null;
+        let aiNoteActiveId = null;
+        let aiNoteHideTimer = null;
+
+        function selectedNotePayload() {
+            const selection = window.getSelection();
+            if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+                return null;
+            }
+            const range = selection.getRangeAt(0);
+            const textScope = readerTextScope(range);
+            if (!textScope || !textScope.contains(range.commonAncestorContainer)) {
+                return null;
+            }
+            const selectedText = cleanText(selection.toString());
+            if (!selectedText) {
+                return null;
+            }
+            const anchor = selectionAnchorForRange(range, textScope, selectedText);
+            if (!anchor) {
+                return null;
+            }
+            const fullText = textNodesForOffsets(textScope).map((node) => node.nodeValue).join("");
+            const context = anchor
+                ? window.Reader3ReaderInteractions.contextAroundOffsets(fullText, anchor.start_offset, anchor.end_offset)
+                : "";
+            return {
+                selectedText,
+                anchor,
+                context,
+                chapterIndex: isPdf ? anchor.page - 1 : currentChapterIndex,
+                pageNumber: anchor.page,
+                rect: range.getBoundingClientRect(),
+            };
+        }
+
+        function cancelAiNoteHide() {
+            if (aiNoteHideTimer) {
+                window.clearTimeout(aiNoteHideTimer);
+                aiNoteHideTimer = null;
+            }
+        }
+
+        function scheduleAiNoteHide() {
+            if (aiNoteMode !== "hover") {
+                return;
+            }
+            cancelAiNoteHide();
+            aiNoteHideTimer = window.setTimeout(hideAiNotePanel, 180);
+        }
+
+        function hideAiNotePanel() {
+            cancelAiNoteHide();
+            aiNotePanel.hidden = true;
+            aiNoteMode = null;
+            aiNoteActiveId = null;
+            aiNoteDraft = null;
+        }
+
+        function positionAiNotePanel(rect) {
+            const margin = 12;
+            const panelRect = aiNotePanel.getBoundingClientRect();
+            let top = rect.bottom + margin;
+            if (top + panelRect.height > window.innerHeight - margin) {
+                const above = rect.top - panelRect.height - margin;
+                top = above >= margin ? above : window.innerHeight - panelRect.height - margin;
+            }
+            const left = Math.min(
+                window.innerWidth - panelRect.width - margin,
+                Math.max(margin, rect.left + (rect.width / 2) - (panelRect.width / 2))
+            );
+            aiNotePanel.style.top = Math.max(margin, top) + "px";
+            aiNotePanel.style.left = left + "px";
+        }
+
+        function setAiNoteAnswer(text, state = "") {
+            aiNoteAnswerSection.hidden = false;
+            aiNoteAnswer.textContent = text;
+            aiNoteAnswer.classList.toggle("is-loading", state === "loading");
+            aiNoteAnswer.classList.toggle("is-error", state === "error");
+        }
+
+        function openAiNoteComposer() {
+            const payload = selectedNotePayload();
+            if (!payload) {
+                showToast("Select a line or a few lines in the page, then click AI Note.", true);
+                return;
+            }
+            hideMeaningTooltip();
+            cancelAiNoteHide();
+            aiNoteDraft = payload;
+            aiNoteMode = "compose";
+            aiNoteActiveId = null;
+            aiNoteQuote.textContent = payload.selectedText;
+            aiNoteQuestion.value = "";
+            aiNoteQuestion.hidden = false;
+            aiNoteQuestion.disabled = false;
+            aiNoteQuestionText.hidden = true;
+            aiNoteActions.hidden = false;
+            aiNoteAsk.disabled = false;
+            aiNoteAsk.textContent = "Ask AI";
+            aiNoteAnswerSection.hidden = true;
+            aiNoteReview.hidden = true;
+            aiNoteDelete.hidden = true;
+            aiNotePanel.hidden = false;
+            positionAiNotePanel(payload.rect);
+            aiNoteQuestion.focus();
+        }
+
+        function showAiNote(note, rect, mode) {
+            cancelAiNoteHide();
+            aiNoteMode = mode;
+            aiNoteActiveId = note.id;
+            aiNoteDraft = null;
+            aiNoteQuote.textContent = note.selected_text;
+            aiNoteQuestion.hidden = true;
+            aiNoteQuestionText.hidden = false;
+            aiNoteQuestionText.textContent = note.question;
+            aiNoteActions.hidden = true;
+            setAiNoteAnswer(note.answer);
+            aiNoteReview.hidden = false;
+            aiNoteDelete.hidden = false;
+            aiNotePanel.hidden = false;
+            positionAiNotePanel(rect);
+        }
+
+        async function submitAiNote() {
+            const draft = aiNoteDraft;
+            if (!draft || aiNoteAsk.disabled) {
+                return;
+            }
+            const question = aiNoteQuestion.value.trim();
+            aiNoteAsk.disabled = true;
+            aiNoteQuestion.disabled = true;
+            aiNoteAsk.textContent = "Asking…";
+            setAiNoteAnswer("Thinking…", "loading");
+
+            try {
+                const response = await fetch("/api/ai-notes", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        book_id: bookId,
+                        chapter_index: draft.chapterIndex,
+                        page_number: draft.pageNumber,
+                        selected_text: draft.selectedText,
+                        question,
+                        context: draft.context,
+                        selection_anchor: draft.anchor,
+                    }),
+                });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(result.detail || "The AI note could not be created.");
+                }
+                aiNotes.set(result.id, result);
+                highlightAiNote(result);
+                window.getSelection()?.removeAllRanges();
+                if (aiNoteDraft === draft) {
+                    showAiNote(result, aiNoteRect(result.id) || draft.rect, "pinned");
+                }
+            } catch (error) {
+                if (aiNoteDraft === draft) {
+                    setAiNoteAnswer(error.message || "Something went wrong.", "error");
+                    aiNoteAsk.disabled = false;
+                    aiNoteQuestion.disabled = false;
+                    aiNoteAsk.textContent = "Try again";
+                }
+            }
+        }
+
+        function aiNoteSegments(scope, startOffset, endOffset) {
+            const segments = [];
+            let cursor = 0;
+            for (const node of textNodesForOffsets(scope)) {
+                const length = node.nodeValue.length;
+                const start = Math.max(startOffset, cursor);
+                const end = Math.min(endOffset, cursor + length);
+                if (end > start && node.nodeValue.slice(start - cursor, end - cursor).trim()) {
+                    segments.push({ node, start: start - cursor, end: end - cursor });
+                }
+                cursor += length;
+            }
+            return segments;
+        }
+
+        function highlightAiNote(note) {
+            const host = isPdf ? pdfPageHost(note.page_number) : null;
+            const scope = isPdf ? host?.querySelector(".textLayer") : bookContent;
+            if (!scope) {
+                return;
+            }
+            const fullText = textNodesForOffsets(scope).map((node) => node.nodeValue).join("");
+            const occurrence = window.Reader3ReaderInteractions.resolveTextOccurrence(
+                fullText,
+                note.selection_anchor?.quote || note.selected_text,
+                note.selection_anchor
+            );
+            if (!occurrence) {
+                return;
+            }
+            const segments = aiNoteSegments(scope, occurrence.startOffset, occurrence.endOffset);
+
+            if (isPdf) {
+                const layer = host.querySelector(".pdf-highlight-layer");
+                const hostRect = host.getBoundingClientRect();
+                for (const { node, start, end } of segments) {
+                    const range = document.createRange();
+                    range.setStart(node, start);
+                    range.setEnd(node, end);
+                    for (const rect of range.getClientRects()) {
+                        if (rect.width < 1 || rect.height < 1) {
+                            continue;
+                        }
+                        const mark = document.createElement("span");
+                        mark.className = "pdf-ai-note";
+                        mark.dataset.noteId = String(note.id);
+                        positionPdfMark(mark, rect, hostRect);
+                        layer.appendChild(mark);
+                    }
+                }
+                return;
+            }
+
+            // Wrap each text node piece separately so selections spanning paragraphs keep valid structure.
+            for (const { node, start, end } of segments) {
+                if (end < node.nodeValue.length) {
+                    node.splitText(end);
+                }
+                const target = start > 0 ? node.splitText(start) : node;
+                const mark = document.createElement("span");
+                mark.className = "ai-note";
+                mark.dataset.noteId = String(note.id);
+                target.parentNode.insertBefore(mark, target);
+                mark.appendChild(target);
+            }
+        }
+
+        function removeAiNoteHighlight(noteId) {
+            document.querySelectorAll(`[data-note-id="${noteId}"]`).forEach((mark) => {
+                if (mark.classList.contains("pdf-ai-note")) {
+                    mark.remove();
+                    return;
+                }
+                const parent = mark.parentNode;
+                while (mark.firstChild) {
+                    parent.insertBefore(mark.firstChild, mark);
+                }
+                mark.remove();
+                parent.normalize();
+            });
+        }
+
+        function aiNoteRect(noteId) {
+            const marks = Array.from(document.querySelectorAll(`[data-note-id="${noteId}"]`));
+            if (marks.length === 0) {
+                return null;
+            }
+            const rects = marks.map((mark) => mark.getBoundingClientRect());
+            const top = Math.min(...rects.map((rect) => rect.top));
+            const bottom = Math.max(...rects.map((rect) => rect.bottom));
+            const left = Math.min(...rects.map((rect) => rect.left));
+            const right = Math.max(...rects.map((rect) => rect.right));
+            return { top, bottom, left, right, width: right - left, height: bottom - top };
+        }
+
+        function handleAiNoteHover(noteId) {
+            if (aiNoteMode === "compose" || (aiNoteMode && aiNoteActiveId === noteId)) {
+                cancelAiNoteHide();
+                return;
+            }
+            const note = aiNotes.get(noteId);
+            const rect = aiNoteRect(noteId);
+            if (note && rect) {
+                hideMeaningTooltip();
+                showAiNote(note, rect, "hover");
+            }
+        }
+
+        async function reviewActiveAiNote() {
+            const noteId = aiNoteActiveId;
+            if (noteId == null) {
+                return;
+            }
+            aiNoteReview.disabled = true;
+            try {
+                const response = await fetch(`/api/ai-notes/${noteId}/review?page_number=${currentPage}`, {
+                    method: "POST",
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(typeof result.detail === "string" ? result.detail : "Could not save the AI note.");
+                }
+                showToast(result.saved ? "AI note saved to Concept Review." : "AI note already in Concept Review.");
+            } catch (error) {
+                showToast(error.message || "Could not save the AI note.", true);
+            } finally {
+                aiNoteReview.disabled = false;
+            }
+        }
+
+        async function deleteActiveAiNote() {
+            const noteId = aiNoteActiveId;
+            if (noteId == null) {
+                return;
+            }
+            try {
+                const response = await fetch("/api/ai-notes/" + noteId, { method: "DELETE" });
+                if (!response.ok && response.status !== 404) {
+                    throw new Error("Delete failed");
+                }
+                aiNotes.delete(noteId);
+                removeAiNoteHighlight(noteId);
+                hideAiNotePanel();
+                showToast("AI note deleted.");
+            } catch (error) {
+                showToast("Could not delete the AI note.", true);
+            }
+        }
+
+        async function loadAiNotes(chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage) {
+            try {
+                const params = isPdf ? "?page_number=" + pageNumber : "";
+                const response = await fetch(
+                    "/api/ai-notes/" + encodeURIComponent(bookId) + "/" + chapterIndex + params
+                );
+                if (!response.ok) {
+                    console.warn("AI notes could not be loaded.", response.status);
+                    return;
+                }
+                const payload = await response.json();
+                for (const note of payload.notes) {
+                    aiNotes.set(note.id, note);
+                    highlightAiNote(note);
+                }
+            } catch (error) {
+                console.warn("AI notes could not be loaded.", error);
+            }
+        }
+
+        aiNoteButton.addEventListener("click", openAiNoteComposer);
+        aiNoteAsk.addEventListener("click", submitAiNote);
+        aiNoteReview.addEventListener("click", reviewActiveAiNote);
+        aiNoteClose.addEventListener("click", hideAiNotePanel);
+        aiNoteDelete.addEventListener("click", deleteActiveAiNote);
+        aiNoteQuestion.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                submitAiNote();
+            }
+        });
+        aiNotePanel.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.stopPropagation();
+                hideAiNotePanel();
+            }
+        });
+        aiNotePanel.addEventListener("pointerenter", cancelAiNoteHide);
+        aiNotePanel.addEventListener("pointerleave", scheduleAiNoteHide);
+        document.addEventListener("pointerdown", (event) => {
+            if (aiNoteMode !== "pinned" || aiNotePanel.contains(event.target)) {
+                return;
+            }
+            hideAiNotePanel();
+        });
+        bookContent.addEventListener("pointerover", (event) => {
+            if (isPdf || !(event.target instanceof HTMLElement) || event.target.closest(".saved-word")) {
+                return;
+            }
+            const mark = event.target.closest(".ai-note");
+            if (mark) {
+                handleAiNoteHover(Number(mark.dataset.noteId));
+            }
+        });
+        bookContent.addEventListener("pointerout", (event) => {
+            if (isPdf || !(event.target instanceof HTMLElement)) {
+                return;
+            }
+            const mark = event.target.closest(".ai-note");
+            const nextTarget = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+            if (!mark) {
+                return;
+            }
+            const nextMark = nextTarget?.closest(".ai-note");
+            if (nextMark?.dataset.noteId === mark.dataset.noteId || (nextTarget && aiNotePanel.contains(nextTarget))) {
+                return;
+            }
+            scheduleAiNoteHide();
+        });
+        bookContent.addEventListener("pointermove", (event) => {
+            if (!isPdf || event.buttons !== 0) {
+                return;
+            }
+            const interactions = window.Reader3ReaderInteractions;
+            const layer = event.target.closest(".pdf-page-host")?.querySelector(".pdf-highlight-layer");
+            if (interactions.savedWordAtPoint(layer?.querySelectorAll(".saved-word") || [], event.clientX, event.clientY)) {
+                scheduleAiNoteHide();
+                return;
+            }
+            const mark = interactions.savedWordAtPoint(
+                layer?.querySelectorAll(".pdf-ai-note") || [],
+                event.clientX,
+                event.clientY
+            );
+            if (mark) {
+                handleAiNoteHover(Number(mark.dataset.noteId));
+            } else {
+                scheduleAiNoteHide();
+            }
+        });
+        window.addEventListener("scroll", () => {
+            if (aiNoteMode === "hover") {
+                hideAiNotePanel();
+            }
+        }, true);
+        window.addEventListener("resize", () => {
+            if (aiNoteMode === "hover") {
+                hideAiNotePanel();
+            }
+        });
+
         toggleSidebarButton.addEventListener("click", toggleSidebar);
         closeSidebarButton.addEventListener("click", closeSidebar);
         sidebarScrim.addEventListener("click", closeSidebar);
@@ -1376,6 +2246,12 @@
             scheduleMeaningTooltipHide();
         });
         bookContent.addEventListener("dblclick", selectPdfWordAtPoint);
+        if (isPdf) {
+            bookContent.addEventListener("mousedown", startPdfSelectionDrag);
+            window.addEventListener("mousemove", extendPdfSelectionDrag);
+            window.addEventListener("mouseup", () => { pdfSelectionDrag = null; });
+            window.addEventListener("blur", () => { pdfSelectionDrag = null; });
+        }
         bookContent.addEventListener("pointerover", (event) => {
             if (isPdf) {
                 return;
@@ -1412,8 +2288,9 @@
                 return;
             }
 
+            const layer = event.target.closest(".pdf-page-host")?.querySelector(".pdf-highlight-layer");
             const target = window.Reader3ReaderInteractions.savedWordAtPoint(
-                document.querySelectorAll("#pdf-highlight-layer .saved-word"),
+                layer?.querySelectorAll(".saved-word") || [],
                 event.clientX,
                 event.clientY,
             );
@@ -1469,6 +2346,10 @@
             }
 
             if (event.key === "Escape") {
+                if (aiNoteMode) {
+                    hideAiNotePanel();
+                    return;
+                }
                 closeSidebar();
                 return;
             }
@@ -1495,12 +2376,26 @@
             }
         });
 
-        if (!maybeRedirectToSavedPage()) {
+        const redirectingToSavedPage = maybeRedirectToSavedPage();
+        if (!redirectingToSavedPage) {
             rememberReadingPosition();
+            window.addEventListener("pageshow", loadBookmark);
+            window.addEventListener("storage", loadBookmark);
             if (isPdf) {
-                window.addEventListener("reader3:pdf-ready", loadSavedWords, { once: true });
+                loadBookmark();
+                window.addEventListener("reader3:pdf-ready", (event) => {
+                    const page = event.detail;
+                    if (bookmark?.page === page) {
+                        renderBookmark();
+                    }
+                    loadSavedWords(page - 1);
+                    loadAiNotes(page - 1, page);
+                });
             } else {
-                loadSavedWords();
+                loadBookmark();
+                // Vocabulary and AI notes can split or wrap the text nodes used by a saved range.
+                new MutationObserver(renderBookmark).observe(bookContent, { childList: true, subtree: true });
+                loadSavedWords().then(() => loadAiNotes());
             }
         }
     </script>
@@ -1509,53 +2404,174 @@
         import * as pdfjsLib from "/static/vendor/pdfjs/pdf.min.mjs";
 
         pdfjsLib.GlobalWorkerOptions.workerSrc = "/static/vendor/pdfjs/pdf.worker.min.mjs";
-        const loading = document.getElementById("pdf-loading");
-        const host = document.getElementById("pdf-page-host");
-        const canvas = document.getElementById("pdf-canvas");
-        const textLayerContainer = document.getElementById("pdf-text-layer");
+        const hosts = Array.from(bookContent.querySelectorAll(".pdf-page-host"));
+        const indicator = document.getElementById("page-indicator");
+        const outlineLinks = Array.from(document.querySelectorAll("#sidebar a[data-pdf-page]"));
 
-        try {
-            const task = pdfjsLib.getDocument("/read/{{ book_id|urlencode }}/source.pdf");
-            const documentProxy = await task.promise;
-            const page = await documentProxy.getPage({{ current_page }});
-            const baseViewport = page.getViewport({ scale: 1 });
-            const availableWidth = Math.max(280, Math.min(920, window.innerWidth - 64));
-            const scale = Math.min(2, availableWidth / baseViewport.width);
-            const viewport = page.getViewport({ scale });
-            const outputScale = window.devicePixelRatio || 1;
+        function showPdfMessage(host, message) {
+            const status = document.createElement("div");
+            status.className = "pdf-loading";
+            status.textContent = message;
+            host.replaceChildren(status);
+        }
 
-            host.style.setProperty("--scale-factor", String(scale));
-            host.style.width = viewport.width + "px";
-            host.style.height = viewport.height + "px";
-            canvas.width = Math.floor(viewport.width * outputScale);
-            canvas.height = Math.floor(viewport.height * outputScale);
-            canvas.style.width = viewport.width + "px";
-            canvas.style.height = viewport.height + "px";
-
-            const context = canvas.getContext("2d");
-            await page.render({
-                canvasContext: context,
-                viewport,
-                transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0],
-            }).promise;
-
-            loading.remove();
-            const textContent = await page.getTextContent();
-            if (!textContent.items.some((item) => item.str && item.str.trim())) {
-                document.getElementById("pdf-text-warning").hidden = false;
+        function startScrolling() {
+            let visiblePage = null;
+            let scrollFrame = null;
+            function updateVisiblePage() {
+                scrollFrame = null;
+                // Find the last page starting above the viewport's reading area.
+                const readingLine = window.innerHeight * 0.35;
+                let low = 0;
+                let high = hosts.length;
+                while (low < high) {
+                    const middle = Math.floor((low + high) / 2);
+                    if (hosts[middle].getBoundingClientRect().top <= readingLine) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+                const page = Math.max(1, low);
+                if (page === visiblePage) {
+                    return;
+                }
+                visiblePage = page;
+                indicator.textContent = `Page ${page} / ${hosts.length}`;
+                rememberReadingPosition(page);
+                const url = new URL(window.location.href);
+                url.searchParams.set("page", String(page));
+                history.replaceState(null, "", url);
+                for (const link of outlineLinks) {
+                    link.classList.toggle("active", Number(link.dataset.pdfPage) === page);
+                }
             }
-            const textLayer = new pdfjsLib.TextLayer({
-                textContentSource: textContent,
-                container: textLayerContainer,
-                viewport,
-            });
-            await textLayer.render();
-            window.dispatchEvent(new CustomEvent("reader3:pdf-ready"));
-        } catch (error) {
-            console.error("Could not render PDF page.", error);
-            loading.textContent = "This PDF page could not be rendered.";
-            loading.style.color = "#8b1e1e";
-            window.dispatchEvent(new CustomEvent("reader3:pdf-error"));
+
+            history.scrollRestoration = "manual";
+            pdfPageHost(currentPage)?.scrollIntoView();
+            updateVisiblePage();
+            window.addEventListener("scroll", () => {
+                if (scrollFrame === null) {
+                    scrollFrame = requestAnimationFrame(updateVisiblePage);
+                }
+            }, { passive: true });
+            for (const link of outlineLinks) {
+                link.addEventListener("click", (event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                        return;
+                    }
+                    event.preventDefault();
+                    closeSidebar();
+                    pdfPageHost(link.dataset.pdfPage)?.scrollIntoView();
+                });
+            }
+        }
+
+        function observePages(documentProxy) {
+            const nearby = new Set();
+            const rendering = new Set();
+            const failed = new Set();
+            const initialized = new Set();
+
+            async function renderPage(host) {
+                rendering.add(host);
+                const pageNumber = Number(host.dataset.pageNumber);
+                try {
+                    const page = await documentProxy.getPage(pageNumber);
+                    if (!nearby.has(host)) {
+                        return;
+                    }
+                    const base = page.getViewport({ scale: 1 });
+                    const scale = host.clientWidth / base.width;
+                    const viewport = page.getViewport({ scale });
+                    const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+                    host.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+                    host.style.setProperty("--scale-factor", scale);
+                    host.style.setProperty("--user-unit", page.userUnit);
+
+                    const canvas = host.querySelector("canvas") || document.createElement("canvas");
+                    canvas.width = Math.floor(viewport.width * outputScale);
+                    canvas.height = Math.floor(viewport.height * outputScale);
+                    canvas.style.width = viewport.width + "px";
+                    canvas.style.height = viewport.height + "px";
+                    canvas.setAttribute("aria-hidden", "true");
+                    if (!canvas.parentNode) {
+                        host.prepend(canvas);
+                    }
+                    await page.render({
+                        canvasContext: canvas.getContext("2d"),
+                        viewport,
+                        transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0],
+                    }).promise;
+
+                    if (!initialized.has(host)) {
+                        const container = document.createElement("div");
+                        container.className = "textLayer";
+                        const overlay = document.createElement("div");
+                        overlay.className = "pdf-highlight-layer";
+                        host.append(container, overlay);
+                        const textContent = await page.getTextContent();
+                        const textLayer = new pdfjsLib.TextLayer({
+                            textContentSource: textContent, container, viewport,
+                        });
+                        await textLayer.render();
+                        if (!textContent.items.some((item) => item.str?.trim())) {
+                            const warning = document.createElement("div");
+                            warning.className = "pdf-text-warning";
+                            warning.textContent = "This page has no selectable text.";
+                            host.append(warning);
+                        }
+                        initialized.add(host);
+                        window.dispatchEvent(new CustomEvent("reader3:pdf-ready", { detail: pageNumber }));
+                    }
+                } catch (error) {
+                    failed.add(host);
+                    showPdfMessage(host, `PDF page ${pageNumber} could not be rendered.`);
+                    console.error("Could not render PDF page.", error);
+                } finally {
+                    rendering.delete(host);
+                    if (!nearby.has(host)) {
+                        host.querySelector("canvas")?.remove();
+                    }
+                }
+            }
+
+            const observer = new IntersectionObserver((entries) => {
+                for (const { target, isIntersecting } of entries) {
+                    if (isIntersecting) {
+                        nearby.add(target);
+                        if (!rendering.has(target) && !failed.has(target) && !target.querySelector("canvas")) {
+                            renderPage(target);
+                        }
+                    } else {
+                        nearby.delete(target);
+                        if (!rendering.has(target)) {
+                            target.querySelector("canvas")?.remove();
+                        }
+                    }
+                }
+            }, { rootMargin: "100% 0px" });
+            hosts.forEach((host) => observer.observe(host));
+        }
+
+        if (!redirectingToSavedPage) {
+            try {
+                const documentProxy = await pdfjsLib.getDocument("/read/{{ book_id|urlencode }}/source.pdf").promise;
+                const firstPage = await documentProxy.getPage(currentPage);
+                const firstViewport = firstPage.getViewport({ scale: 1 });
+                bookContent.style.setProperty("--pdf-page-ratio", `${firstViewport.width} / ${firstViewport.height}`);
+                bookContent.style.width = "920px";
+                const fitPages = () => {
+                    bookContent.style.zoom = Math.min(1, pageCard.clientWidth / 920);
+                };
+                fitPages();
+                new ResizeObserver(fitPages).observe(pageCard);
+                startScrolling();
+                observePages(documentProxy);
+            } catch (error) {
+                console.error("Could not open PDF.", error);
+                showPdfMessage(pdfPageHost(currentPage), "This PDF could not be opened.");
+            }
         }
     </script>
     {% endif %}

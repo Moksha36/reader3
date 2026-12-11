@@ -97,6 +97,103 @@
     return null;
   }
 
+  // Locates a multi-word / multi-line passage. Prefers the saved offsets when the text
+  // there still matches the quote (whitespace-insensitive), otherwise searches for it.
+  function resolveTextOccurrence(text, quote, anchor) {
+    const source = String(text || "");
+    const expected = normalizedText(quote);
+    if (!expected) {
+      return null;
+    }
+
+    const startOffset = anchor?.start_offset;
+    const endOffset = anchor?.end_offset;
+    if (
+      Number.isInteger(startOffset)
+      && Number.isInteger(endOffset)
+      && startOffset >= 0
+      && endOffset > startOffset
+      && endOffset <= source.length
+      // Block boundaries carry no whitespace in the concatenated text nodes, while the
+      // browser's selection text inserts newlines there, so compare without whitespace.
+      && source.slice(startOffset, endOffset).replace(/\s+/g, "") === expected.replace(/\s+/g, "")
+    ) {
+      return { startOffset, endOffset };
+    }
+
+    const pattern = new RegExp(expected.split(" ").map(escapeRegExp).join("\\s*"), "gu");
+    const matches = Array.from(source.matchAll(pattern));
+    if (matches.length === 0) {
+      return null;
+    }
+    const target = Number.isInteger(startOffset) ? startOffset : 0;
+    const best = matches.reduce((closest, match) => (
+      Math.abs(match.index - target) < Math.abs(closest.index - target) ? match : closest
+    ));
+    return { startOffset: best.index, endOffset: best.index + best[0].length };
+  }
+
+  function readBookmark(storage, bookId) {
+    try {
+      return JSON.parse(storage.getItem("reader3-bookmark:" + bookId));
+    } catch {
+      return null;
+    }
+  }
+
+  function pdfColumnGutter(rects, pageWidth) {
+    // Count a gutter only if text repeatedly appears on both sides of it.
+    const bands = new Map();
+    const bandHeight = pageWidth * 0.025;
+    for (const rect of rects) {
+      const band = Math.floor((rect.top + rect.bottom) / (2 * bandHeight));
+      if (!bands.has(band)) {
+        bands.set(band, []);
+      }
+      bands.get(band).push(rect);
+    }
+
+    const step = pageWidth * 0.005;
+    const probeOffset = pageWidth * 0.045;
+    let start = null;
+    let best = null;
+    for (let sample = 70; sample <= 131; sample += 1) {
+      const x = sample * step;
+      let both = 0;
+      let crossings = 0;
+      for (const band of bands.values()) {
+        const hasTextAt = (point) => band.some((rect) => rect.left < point && point < rect.right);
+        if (hasTextAt(x - probeOffset) && hasTextAt(x + probeOffset)) {
+          both += 1;
+        }
+        if (hasTextAt(x)) {
+          crossings += 1;
+        }
+      }
+      if (sample <= 130 && both >= 6 && crossings * 6 <= both) {
+        start ??= sample;
+      } else if (start !== null) {
+        const length = sample - start;
+        if (length >= 3 && (!best || length > best.length)) {
+          best = { length, x: (start + (length - 1) / 2) * step };
+        }
+        start = null;
+      }
+    }
+    return best?.x ?? null;
+  }
+
+  function writeBookmark(storage, bookId, bookmark) {
+    storage.setItem("reader3-bookmark:" + bookId, JSON.stringify(bookmark));
+  }
+
+  function contextAroundOffsets(text, startOffset, endOffset, radius = 800) {
+    const source = String(text || "");
+    const start = Math.max(0, Math.min(startOffset, source.length) - radius);
+    const end = Math.min(source.length, Math.max(endOffset, 0) + radius);
+    return normalizedText(source.slice(start, end));
+  }
+
   function sentenceForOffset(text, offset) {
     const source = String(text || "");
     const target = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, source.length));
@@ -208,8 +305,12 @@
   }
 
   global.Reader3ReaderInteractions = {
+    contextAroundOffsets,
     contextMeaningFromFragment,
     parseVocabularySelection,
+    pdfColumnGutter,
+    readBookmark,
+    resolveTextOccurrence,
     reserveUnsavedWords,
     resolveWordOccurrence,
     savedWordAtPoint,
@@ -218,5 +319,6 @@
     setTooltipVisible,
     textOffsetForPoint,
     textPointAtOffset,
+    writeBookmark,
   };
 })(window);

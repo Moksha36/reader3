@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Concept Review · Reader 3</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --background: #131312;
+            --card: #1d1c19;
+            --border: #3b382f;
+            --ink: #fbf5e9;
+            --muted: #c3b8a4;
+            --accent: #f4d79d;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: var(--background);
+            color: var(--ink);
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+
+        main {
+            width: min(100% - 2rem, 70rem);
+            margin: 0 auto;
+            padding: clamp(1.5rem, 5vw, 4rem) 0;
+        }
+
+        a { color: var(--accent); text-underline-offset: 0.24em; }
+        a:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+
+        header {
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 1.75rem;
+            padding-bottom: 1.25rem;
+        }
+
+        h1 {
+            margin: 0.85rem 0 0.25rem;
+            font: 400 clamp(2.5rem, 7vw, 5rem)/1.05 Georgia, serif;
+        }
+
+        .saved-count, .empty { color: var(--muted); }
+        .saved-count { margin: 0.65rem 0 0; }
+        .concepts {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+            align-items: start;
+            gap: 1rem;
+        }
+
+        .concept {
+            min-width: 0;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-top: 2px solid #a4834c;
+            border-radius: 0.85rem;
+            padding: clamp(1.2rem, 3vw, 2rem);
+        }
+
+        .source, blockquote { overflow-wrap: anywhere; }
+        .source { color: var(--muted); font-size: 0.9rem; margin: 0; }
+        blockquote {
+            margin: 1rem 0;
+            white-space: pre-wrap;
+            font: 1.2rem/1.6 Georgia, serif;
+        }
+        .source-link { font-size: 0.9rem; }
+        .note-label { color: var(--accent); }
+        .note-details { border-top: 1px solid var(--border); padding-top: 1rem; margin: 1rem 0; }
+        .note-details h2 { color: var(--muted); font-size: 0.9rem; margin: 0; }
+        .note-details p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0 1rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <header>
+            <a href="/">Library</a>
+            <h1>Concept Review</h1>
+            <p class="saved-count">{{ concepts|length }} saved {{ "item" if concepts|length == 1 else "items" }}</p>
+        </header>
+        {% if concepts %}
+        <section class="concepts" aria-label="Saved concepts and AI notes">
+            {% for concept in concepts %}
+            <article class="concept">
+                <p class="source">{% if concept.answer %}<span class="note-label">AI Note</span> · {% endif %}{{ concept.book_title }} · {{ concept.page_label }}</p>
+                <blockquote>{{ concept.passage }}</blockquote>
+                {% if concept.answer %}
+                <div class="note-details">
+                    <h2>Question</h2>
+                    <p>{{ concept.question }}</p>
+                    <h2>Answer</h2>
+                    <p>{{ concept.answer }}</p>
+                </div>
+                {% endif %}
+                {% if concept.source_url %}
+                <a class="source-link" href="{{ concept.source_url }}">Open {{ concept.page_label|lower }}</a>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </section>
+        {% else %}
+        <p class="empty">Click <strong>Save Concept</strong> after selecting a passage, or click <strong>Review</strong> on a saved AI Note.</p>
+        {% endif %}
+    </main>
+</body>
+</html>

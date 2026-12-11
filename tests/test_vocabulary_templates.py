@@ -1,5 +1,7 @@
+import hashlib
 import re
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from bs4 import BeautifulSoup
@@ -134,6 +136,12 @@ class FlashcardTemplateTests(unittest.TestCase):
 
 
 class ReaderTemplateTests(unittest.TestCase):
+    def test_reader_script_url_changes_with_its_contents(self):
+        script_path = Path(server.__file__).parent / "static" / "reader_interactions.js"
+        version = hashlib.sha256(script_path.read_bytes()).hexdigest()
+        scripts = [script.get("src") for script in self.render_reader().select("script[src]")]
+        self.assertIn(f"/static/reader_interactions.js?v={version}", scripts)
+
     def render_reader(self) -> BeautifulSoup:
         template = server.templates.env.get_template("reader.html")
         html = template.render(
@@ -156,7 +164,7 @@ class ReaderTemplateTests(unittest.TestCase):
     def test_reader_tooltip_has_standalone_pronunciation_control(self):
         page = self.render_reader()
         speech_script = page.find("script", src="/static/speech.js")
-        interaction_script = page.find("script", src="/static/reader_interactions.js")
+        interaction_script = page.select_one('script[src^="/static/reader_interactions.js?"]')
         tooltip = page.select_one("#meaning-tooltip")
         word = page.select_one("#meaning-tooltip-word")
         control = page.select_one("#meaning-tooltip-pronounce")
