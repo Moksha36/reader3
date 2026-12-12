@@ -1071,6 +1071,16 @@ def startup() -> None:
     ensure_ai_notes_table()
     ensure_concepts_table()
 
+
+@app.get("/healthz")
+def health_check():
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=3) as conn:
+            conn.execute("SELECT 1")
+    except psycopg.Error:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok"}
+
 @lru_cache(maxsize=10)
 def load_book_cached(folder_name: str) -> Optional[Book]:
     """
