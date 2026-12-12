@@ -2,7 +2,10 @@
 
 Reader 3 is a local reading app for EPUBs and PDFs. If a word trips you up in a novel, you can save it with the sentence it came from and quiz yourself later. If a textbook explanation doesn't click, you can ask a question about that passage and keep the answer for your next study session.
 
-![Reader 3 library](reader3.png)
+URL: https://54.85.201.147:8001/
+Username: reader
+Password: See your private Reader 3 login file.
+
 
 ## Run it locally
 
