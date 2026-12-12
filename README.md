@@ -1,73 +1,28 @@
-# reader 3
+# Reader 3
 
-![reader3](reader3.png)
+Reader 3 is a local reading app for EPUBs and PDFs. If a word trips you up in a novel, you can save it with the sentence it came from and quiz yourself later. If a textbook explanation doesn't click, you can ask a question about that passage and keep the answer for your next study session.
 
-A lightweight, self-hosted EPUB and PDF reader with highlighting, AI-powered word explanations, vocabulary review, flashcards, and CSV export.
+![Reader 3 library](reader3.png)
 
-This project was 90% vibe coded just to illustrate how one can very easily [read books together with LLMs](https://x.com/karpathy/status/1990577951671509438). I'm not going to support it in any way, it's provided here as is for other people's inspiration and I don't intend to improve it. Code is ephemeral now and libraries are over, ask your LLM to change it in whatever way you like.
+## Run it locally
 
-## Usage
+You'll need [uv](https://docs.astral.sh/uv/) and PostgreSQL. With PostgreSQL running, create the database once.
 
-The project uses [uv](https://docs.astral.sh/uv/). So for example, download [Dracula EPUB3](https://www.gutenberg.org/ebooks/345) to this directory as `dracula.epub`, then:
-
-```bash
-uv run reader3.py dracula.epub
+```sh
+createdb reader3
 ```
 
-This creates the directory `dracula_data`, which registers the book to your local library. PDF files can be processed with the same command. We can then run the server:
+If you want AI explanations and notes, add `OPENAI_API_KEY=your_key_here` to a `.env` file in the project folder. Start the reader from that folder.
 
-```bash
+```sh
 uv run server.py
 ```
 
-And visit [localhost:8123](http://localhost:8123/) to see your current Library. You can easily add more books, or delete them from your library by deleting the folder. It's not supposed to be complicated or complex.
+## Read and study
 
-## OpenAI word translation
+Open the [local library](http://127.0.0.1:8123/), click **Add Books**, and upload an EPUB or PDF. Click the book title to start reading. Scroll through a PDF or use the left and right arrow keys to move through an EPUB.
 
-When you select one or more words in the reader and click `New Words`, the app can now ask OpenAI for explanations and save them into the vocabulary list. Select a single word to save it individually, or select multiple words to save the entire phrase as one entry.
-
-1. Install the updated dependencies:
-
-```bash
-uv sync
-```
-
-2. Create an API key at [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
-
-3. Put your key into `.env` in the project root:
-
-```env
-OPENAI_API_KEY=your_api_key_here
-READER3_TRANSLATION_TARGET_LANGUAGE=English
-READER3_OPENAI_MODEL=gpt-5-mini
-```
-
-4. Start the server:
-
-```bash
-uv run server.py
-```
-
-The app now auto-loads `.env`. If `OPENAI_API_KEY` is missing, it still works and saves the words, but skips the translation.
-
-## License
-
-MIT
-
-- How to enter the program?
-cd /Users/charliem/VSCode/github_projects/reader3
-uv run server.py
-
-then open http://127.0.0.1:8123
-
-Delete all of the words in database:
-psql postgresql:///reader3 -c "TRUNCATE TABLE new_words RESTART IDENTITY;"
-
-
-- retart:
-cd /Users/charliem/VSCode/github_projects/reader3
-uv sync
-DATABASE_URL="postgresql:///reader3" uv run python server.py
-
-github address
-https://github.com/Moksha36/reader3.git
+- **Bookmark your spot.** Select a line and click **Bookmark**. Each book keeps one bookmark in your browser. Bookmark a new line to replace it, or click **Bookmark** with nothing selected to jump back.
+- **Practice vocabulary.** Select a word or phrase and click **New Words**. Open **Flashcards** to quiz yourself, flip a card, and mark it **Again** or **Remembered**. Use **Export CSV** if you want a copy of your vocabulary.
+- **Save a concept.** Highlight a definition or passage and click **Save Concept**. Open **Concept Review** to find saved passages from all your books and jump back to the source.
+- **Ask about a passage.** Highlight it and click **AI Note**. Type a question or leave it blank for a general explanation. Click **Review** on the finished note to keep the answer alongside your saved concepts.

@@ -652,6 +652,25 @@
             return card;
         }
 
+        // Open the remembered section directly, including when a card was just uploaded.
+        bookGrid.addEventListener("click", (event) => {
+            const link = event.target.closest("a.book-open");
+            if (!link) return;
+            const url = new URL(link.href);
+            try {
+                const bookId = decodeURIComponent(url.pathname.split("/").pop());
+                const saved = JSON.parse(localStorage.getItem("reader3-progress:" + bookId));
+                if (Number.isInteger(saved?.page) && saved.page > 1) {
+                    url.searchParams.set("page", saved.page);
+                } else {
+                    url.searchParams.delete("page");
+                }
+                link.href = url.href;
+            } catch {
+                // The reader also handles direct links when browser storage is unavailable.
+            }
+        });
+
         function prependBookCard(book) {
             emptyState.classList.add("hidden");
             bookGrid.prepend(createBookCard(book));

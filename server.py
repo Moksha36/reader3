@@ -13,7 +13,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 import psycopg
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -193,6 +193,7 @@ class VocabularyNoteUpdate(BaseModel):
 PAGE_TEXT_TARGET = 1000
 PAGE_BLOCK_LIMIT = 8
 BLOCK_TEXT_TARGET = 500
+FLASHCARD_BATCH_SIZE = 40
 
 
 def get_db_connection():
@@ -1167,7 +1168,7 @@ async def delete_book(book_id: str = Form(...)):
     return RedirectResponse(url="/", status_code=303)
 
 @app.get("/read/{book_id}", response_class=HTMLResponse)
-async def read_book(request: Request, book_id: str):
+def read_book(request: Request, book_id: str):
     safe_book_id = os.path.basename(book_id)
     book = load_book_cached(safe_book_id)
     if not book:
@@ -1185,6 +1186,7 @@ async def read_book(request: Request, book_id: str):
 
     current_page = max(1, min(current_page, len(paginated["pages"])))
     page_data = paginated["pages"][current_page - 1]
+    format_name = book_format(book)
     prev_page = current_page - 1 if current_page > 1 else None
     next_page = current_page + 1 if current_page < len(paginated["pages"]) else None
 
@@ -1194,7 +1196,7 @@ async def read_book(request: Request, book_id: str):
         "book_id": safe_book_id,
         "current_page": current_page,
         "total_pages": len(paginated["pages"]),
-        "current_page_html": page_html_for_book(
+        "current_page_html": "" if format_name == "pdf" else page_html_for_book(
             page_data["html"],
             safe_book_id,
             paginated["first_page_for_href"],
@@ -1203,7 +1205,7 @@ async def read_book(request: Request, book_id: str):
         "prev_page": prev_page,
         "next_page": next_page,
         "toc_page_map": paginated["first_page_for_href"],
-        "book_format": book_format(book),
+        "book_format": format_name,
     })
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Pragma"] = "no-cache"
@@ -1246,7 +1248,7 @@ async def redirect_legacy_chapter_route(request: Request, book_id: str, chapter_
 
 
 @app.get("/api/new-words/{book_id}/{chapter_index}")
-async def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] = None):
+def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1625,7 +1627,7 @@ def concept_review(request: Request):
 
 
 @app.get("/vocabulary", response_class=HTMLResponse)
-async def vocabulary_view(request: Request, book_id: Optional[str] = None):
+def vocabulary_view(request: Request, book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1640,7 +1642,7 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
             if safe_book_id:
                 cur.execute(
                     """
-                    SELECT id, book_id, chapter_index, page_number, times, word, sentence, ai_explanation, memorized, created_at
+                    SELECT book_id, chapter_index, word
                     FROM new_words
                     WHERE book_id = %s
                     ORDER BY memorized ASC, created_at DESC, id DESC
@@ -1650,19 +1652,19 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
             else:
                 cur.execute(
                     """
-                    SELECT id, book_id, chapter_index, page_number, times, word, sentence, ai_explanation, memorized, created_at
+                    SELECT book_id, chapter_index, word
                     FROM new_words
                     ORDER BY memorized ASC, created_at DESC, id DESC
                     """
                 )
             rows = cur.fetchall()
 
-    words = [row[5] for row in rows]
+    words = [word for _, _, word in rows]
     chapter_counts: list[dict[str, object]] = []
     chapter_totals: dict[tuple[str, int], int] = {}
 
-    for row in rows:
-        key = (row[1], row[2])
+    for row_book_id, chapter_index, _ in rows:
+        key = (row_book_id, chapter_index)
         chapter_totals[key] = chapter_totals.get(key, 0) + 1
 
     for (row_book_id, chapter_index), count in sorted(
@@ -1706,7 +1708,12 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
 
 
 @app.get("/vocabulary/flashcards", response_class=HTMLResponse)
-async def vocabulary_flashcards_view(request: Request, book_id: Optional[str] = None):
+def vocabulary_flashcards_view(
+    request: Request,
+    book_id: Optional[str] = None,
+    batch: int = 1,
+    last: bool = False,
+):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1716,50 +1723,51 @@ async def vocabulary_flashcards_view(request: Request, book_id: Optional[str] = 
     if safe_book_id and safe_book_id not in books_index:
         raise HTTPException(status_code=404, detail="Book not found")
 
+    where = "WHERE book_id = %s" if safe_book_id else ""
+    params = (safe_book_id,) if safe_book_id else ()
     with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            if safe_book_id:
-                cur.execute(
-                    """
-                    SELECT id, book_id, chapter_index, page_number, word, sentence, ai_explanation, memorized, note, created_at
-                    FROM new_words
-                    WHERE book_id = %s
-                    ORDER BY memorized ASC, created_at DESC, id DESC
-                    """,
-                    (safe_book_id,),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT id, book_id, chapter_index, page_number, word, sentence, ai_explanation, memorized, note, created_at
-                    FROM new_words
-                    ORDER BY memorized ASC, created_at DESC, id DESC
-                    """
-                )
-            rows = cur.fetchall()
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        total_count, memorized_count = conn.execute(
+            f"SELECT COUNT(*), COUNT(*) FILTER (WHERE memorized) FROM new_words {where}",
+            params,
+        ).fetchone()
+        last_batch = max(1, (total_count + FLASHCARD_BATCH_SIZE - 1) // FLASHCARD_BATCH_SIZE)
+        batch = min(max(batch, 1), last_batch)
+        batch_offset = (batch - 1) * FLASHCARD_BATCH_SIZE
+        rows = conn.execute(
+            f"""
+            SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note
+            FROM new_words
+            {where}
+            ORDER BY memorized ASC, created_at DESC, id DESC
+            LIMIT %s OFFSET %s
+            """,
+            (*params, FLASHCARD_BATCH_SIZE, batch_offset),
+        ).fetchall()
 
-    books_by_id = {row[1]: load_book_cached(row[1]) for row in rows}
+    def batch_url(number: int, open_last: bool = False) -> str:
+        query = {"batch": str(number)}
+        if safe_book_id:
+            query["book_id"] = safe_book_id
+        if open_last:
+            query["last"] = "true"
+        return "/vocabulary/flashcards?" + urlencode(query)
+
+    books_by_id = {key: load_book_cached(key) for key in {row[1] for row in rows}}
     flashcards = []
-    for row in rows:
-        row_book = books_by_id.get(row[1])
+    for word_id, row_book_id, chapter_index, word, sentence, explanation, memorized, note in rows:
+        row_book = books_by_id.get(row_book_id)
         flashcards.append({
-            "id": row[0],
-            "book_id": row[1],
-            "chapter_index": row[2],
-            "chapter_number": chapter_display_number(row_book, row[2]) if row_book else row[2] + 1,
-            "location_label": location_label(row_book, row[2]),
-            "page_number": row[3],
-            "word": row[4],
-            "sentence": row[5],
-            "highlighted_sentence": highlight_word_in_sentence(row[5], row[4]),
-            "ai_explanation": row[6],
-            "pronunciation": extract_pronunciation(row[6]),
-            "context_meaning": extract_context_meaning(row[6]),
-            "examples": extract_examples(row[6]),
-            "memorized": row[7],
-            "note": row[8],
-            "created_at": row[9],
-            "book_title": books_index.get(row[1], {}).get("title", row[1]),
+            "id": word_id,
+            "location_label": location_label(row_book, chapter_index),
+            "word": word,
+            "highlighted_sentence": highlight_word_in_sentence(sentence, word),
+            "pronunciation": extract_pronunciation(explanation),
+            "context_meaning": extract_context_meaning(explanation),
+            "examples": extract_examples(explanation),
+            "memorized": memorized,
+            "note": note,
+            "book_title": books_index.get(row_book_id, {}).get("title", row_book_id),
         })
 
     notes_by_id = {str(entry["id"]): entry["note"] for entry in flashcards}
@@ -1769,9 +1777,13 @@ async def vocabulary_flashcards_view(request: Request, book_id: Optional[str] = 
         "flashcards": flashcards,
         "book_id": safe_book_id,
         "book_title": books_index.get(safe_book_id, {}).get("title") if safe_book_id else None,
-        "memorized_count": sum(1 for row in flashcards if row["memorized"]),
-        "total_count": len(flashcards),
+        "memorized_count": memorized_count,
+        "total_count": total_count,
         "notes_by_id": notes_by_id,
+        "batch_offset": batch_offset,
+        "active_index": len(flashcards) - 1 if last and flashcards else 0,
+        "previous_batch_url": batch_url(batch - 1, open_last=True) if batch > 1 else None,
+        "next_batch_url": batch_url(batch + 1) if batch < last_batch else None,
     })
 
 
@@ -1804,7 +1816,7 @@ async def update_vocabulary_note(word_id: int, payload: VocabularyNoteUpdate):
 
 
 @app.get("/vocabulary/export", response_class=HTMLResponse)
-async def export_vocabulary_view(request: Request, book_id: Optional[str] = None):
+def export_vocabulary_view(request: Request, book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1864,7 +1876,7 @@ async def export_vocabulary_view(request: Request, book_id: Optional[str] = None
 
 
 @app.get("/vocabulary/export/download")
-async def export_vocabulary_download(book_id: Optional[str] = None):
+def export_vocabulary_download(book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1901,7 +1913,7 @@ async def export_vocabulary_download(book_id: Optional[str] = None):
 
 
 @app.get("/vocabulary/export/chapter")
-async def export_vocabulary_chapter(book_id: str, chapter_index: int):
+def export_vocabulary_chapter(book_id: str, chapter_index: int):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 

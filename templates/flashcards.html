@@ -702,12 +702,12 @@
                     <div class="reviewer">
                         {% for entry in flashcards %}
                             <div
-                                class="flashcard{% if loop.index0 == 0 %} is-active{% endif %}"
+                                class="flashcard{% if loop.index0 == active_index %} is-active{% endif %}"
                                 data-index="{{ loop.index0 }}"
                                 data-word-id="{{ entry.id }}"
                                 data-word="{{ entry.word|e }}"
                                 data-memorized="{{ 'true' if entry.memorized else 'false' }}"
-                                {% if loop.index0 != 0 %}hidden{% endif %}
+                                {% if loop.index0 != active_index %}hidden{% endif %}
                             >
                                 <div class="flashcard-inner">
                                     <article class="card-face card-front">
@@ -812,7 +812,7 @@
 
                     <div class="study-dock">
                         <div class="study-copy">
-                            <div id="studyCounter">Card 1 of {{ total_count }}</div>
+                            <div id="studyCounter">Card {{ batch_offset + active_index + 1 }} of {{ total_count }}</div>
                             <div id="studyStatus">Front side</div>
                             <div class="hero-copy">{% if book_title %}{{ book_title }}{% else %}Vocabulary Flashcards{% endif %}</div>
                         </div>
@@ -828,21 +828,21 @@
                             <button type="button" class="nav-btn" id="nextCard">Next</button>
 
                             <form method="post" action="/vocabulary/toggle" id="againForm">
-                                <input type="hidden" name="word_id" id="againWordId" value="{{ flashcards[0].id }}">
+                                <input type="hidden" name="word_id" id="againWordId" value="{{ flashcards[active_index].id }}">
                                 <input type="hidden" name="memorized" value="false">
                                 <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
                                 <button type="submit" class="action-btn is-danger">Again</button>
                             </form>
 
                             <form method="post" action="/vocabulary/toggle" id="memorizedForm">
-                                <input type="hidden" name="word_id" id="memorizedWordId" value="{{ flashcards[0].id }}">
+                                <input type="hidden" name="word_id" id="memorizedWordId" value="{{ flashcards[active_index].id }}">
                                 <input type="hidden" name="memorized" value="true">
                                 <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
                                 <button type="submit" class="action-btn is-accent">Remembered</button>
                             </form>
 
                             <form method="post" action="/vocabulary/delete" id="deleteForm">
-                                <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[0].id }}">
+                                <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[active_index].id }}">
                                 <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
                                 <button type="submit" class="action-btn is-danger">Delete</button>
                             </form>
@@ -884,9 +884,14 @@
             const notesById = new Map(Object.entries({{ notes_by_id | tojson }}));
             const noteSaveChains = new Map();
             const dirtyNoteIds = new Set();
+            const batchOffset = {{ batch_offset | tojson }};
+            const deckSize = {{ total_count | tojson }};
+            const previousBatch = {{ previous_batch_url | tojson }};
+            const nextBatch = {{ next_batch_url | tojson }};
 
-            let currentIndex = 0;
+            let currentIndex = {{ active_index | tojson }};
             let noteSaveTimer = null;
+            let openingBatch = false;
 
             function currentCard() {
                 return cards[currentIndex];
@@ -920,14 +925,14 @@
                 const card = currentCard();
                 const isFlipped = card.classList.contains("is-flipped");
                 const isMemorized = card.dataset.memorized === "true";
-                const cardNumber = currentIndex + 1;
+                const cardNumber = batchOffset + currentIndex + 1;
 
-                studyCounter.textContent = `Card ${cardNumber} of ${cards.length}`;
+                studyCounter.textContent = `Card ${cardNumber} of ${deckSize}`;
                 studyStatus.textContent = isFlipped ? "Back side" : "Front side";
                 memorizedBadge.textContent = isMemorized ? "Memorized" : "Reviewing";
-                progressBar.style.width = `${(cardNumber / cards.length) * 100}%`;
-                prevCardButton.disabled = currentIndex === 0;
-                nextCardButton.disabled = currentIndex === cards.length - 1;
+                progressBar.style.width = `${(cardNumber / deckSize) * 100}%`;
+                prevCardButton.disabled = currentIndex === 0 && !previousBatch;
+                nextCardButton.disabled = currentIndex === cards.length - 1 && !nextBatch;
                 window.Reader3FlashcardInteractions.syncFaceInteractivity(card, isFlipped);
                 syncWordIds();
                 syncNotePanel();
@@ -994,7 +999,21 @@
                 const wordId = currentCard().dataset.wordId;
                 const note = noteTextarea.value;
                 if (dirtyNoteIds.has(wordId)) {
-                    saveNote(wordId, note);
+                    return saveNote(wordId, note);
+                }
+            }
+
+            async function openBatch(url) {
+                if (!url || openingBatch) {
+                    return;
+                }
+                openingBatch = true;
+                const wordId = currentCard().dataset.wordId;
+                await flushActiveNote();
+                if (!dirtyNoteIds.has(wordId)) {
+                    window.location.assign(url);
+                } else {
+                    openingBatch = false;
                 }
             }
 
@@ -1034,14 +1053,16 @@
             prevCardButton.addEventListener("click", () => {
                 if (currentIndex > 0) {
                     setActiveCard(currentIndex - 1);
-                    syncWordIds();
+                } else {
+                    openBatch(previousBatch);
                 }
             });
 
             nextCardButton.addEventListener("click", () => {
                 if (currentIndex < cards.length - 1) {
                     setActiveCard(currentIndex + 1);
-                    syncWordIds();
+                } else {
+                    openBatch(nextBatch);
                 }
             });
 
@@ -1063,6 +1084,7 @@
                 flushActiveNote();
                 window.Reader3Speech.stop();
             });
+            window.addEventListener("pageshow", () => { openingBatch = false; });
 
             document.addEventListener("keydown", (event) => {
                 const tagName = event.target instanceof HTMLElement ? event.target.tagName : "";

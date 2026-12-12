@@ -1055,22 +1055,23 @@
         function structuralBoundaryOffsets(scope, nodes = textNodesForOffsets(scope)) {
             const blockSelector = "p,li,div,h1,h2,h3,h4,h5,h6,blockquote,pre,section,article,td,th";
             const boundaries = [];
+            const breaks = scope.querySelectorAll("br");
+            let breakIndex = 0;
+            let previousBlock = null;
             let cursor = 0;
 
             for (let index = 0; index < nodes.length; index += 1) {
                 const node = nodes[index];
-                if (index > 0) {
-                    const previous = nodes[index - 1];
-                    const between = document.createRange();
-                    between.setStartAfter(previous);
-                    between.setEndBefore(node);
-                    const hasBreak = Boolean(between.cloneContents().querySelector?.("br"));
-                    const previousBlock = previous.parentElement?.closest(blockSelector);
-                    const currentBlock = node.parentElement?.closest(blockSelector);
-                    if (hasBreak || (previousBlock && currentBlock && previousBlock !== currentBlock)) {
-                        boundaries.push(cursor);
-                    }
+                const currentBlock = node.parentElement?.closest(blockSelector);
+                const firstBreak = breakIndex;
+                while (breakIndex < breaks.length &&
+                       (breaks[breakIndex].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+                    breakIndex++;
                 }
+                if (index > 0 && (breakIndex > firstBreak || (previousBlock && currentBlock && previousBlock !== currentBlock))) {
+                    boundaries.push(cursor);
+                }
+                previousBlock = currentBlock;
                 cursor += node.nodeValue.length;
             }
             return boundaries;
@@ -1361,20 +1362,27 @@
             });
         }
 
-        function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage, anchor = null) {
+        function indexHighlightText(scope) {
+            const nodes = textNodesForOffsets(scope);
+            return {
+                text: nodes.map((node) => node.nodeValue).join(""),
+                boundaries: structuralBoundaryOffsets(scope, nodes),
+            };
+        }
+
+        function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage, anchor = null, textIndex = null) {
             const normalized = normalizeWord(word);
             const key = savedWordKey(chapterIndex, pageNumber, normalized);
             if (hasHighlightedKey(scope, key)) {
                 savedWords.add(key);
                 return;
             }
-            const nodes = textNodesForOffsets(scope);
-            const fullText = nodes.map((node) => node.nodeValue).join("");
+            const index = textIndex ?? indexHighlightText(scope);
             const occurrence = window.Reader3ReaderInteractions.resolveWordOccurrence(
-                fullText,
+                index.text,
                 word,
                 anchor,
-                structuralBoundaryOffsets(scope, nodes)
+                index.boundaries
             );
             if (!occurrence) {
                 return;
@@ -1568,7 +1576,14 @@
                 }
 
                 const payload = await response.json();
+                // Wrapping a range splits DOM nodes but preserves the chapter's text offsets.
+                const textIndex = !isPdf && payload.words.length ? indexHighlightText(bookContent) : null;
+                let sliceStart = performance.now();
                 for (const entry of payload.words) {
+                    if (performance.now() - sliceStart > 12) {
+                        await new Promise((resume) => setTimeout(resume, 0));
+                        sliceStart = performance.now();
+                    }
                     rememberSavedWordEntry(entry, chapterIndex);
                     if (isPdf) {
                         highlightPdfEntry(entry, chapterIndex);
@@ -1578,7 +1593,8 @@
                             bookContent,
                             currentChapterIndex,
                             entry.page_number ?? currentVocabularyPage,
-                            entry.selection_anchor
+                            entry.selection_anchor,
+                            textIndex
                         );
                     }
                 }
@@ -1726,27 +1742,66 @@
 
         const bookmarkButton = document.getElementById("bookmark-btn");
         const bookmarkHighlights = window.CSS?.highlights;
+        const bookmarkJumpHash = "#reader3-bookmark";
         let bookmark = null;
+        let pendingBookmarkPage = null;
 
         function renderBookmark() {
             bookmarkHighlights?.delete("reader3-bookmark");
             const scope = isPdf ? pdfPageHost(bookmark?.page)?.querySelector(".textLayer") : bookContent;
-            if (!bookmarkHighlights || !scope || !bookmark?.anchor || (!isPdf && bookmark.page !== currentPage)) {
-                return;
+            if (!scope || !bookmark?.anchor || (!isPdf && bookmark.page !== currentPage)) {
+                return null;
             }
             const fullText = textNodesForOffsets(scope).map((node) => node.nodeValue).join("");
             const occurrence = window.Reader3ReaderInteractions.resolveTextOccurrence(
                 fullText, bookmark.anchor.quote, bookmark.anchor
             );
             if (!occurrence) {
-                return;
+                return null;
             }
             const range = rangeFromOffsets(scope, occurrence.startOffset, occurrence.endOffset);
-            if (range) {
+            if (range && bookmarkHighlights) {
                 const highlight = new Highlight(range);
                 highlight.priority = 1;
                 bookmarkHighlights.set("reader3-bookmark", highlight);
             }
+            return range;
+        }
+
+        function scrollToBookmarkRange(range) {
+            if (!range) {
+                showToast("The bookmarked text could not be found on this page.", true);
+                return;
+            }
+            const toolbarBottom = document.querySelector(".top-bar").getBoundingClientRect().bottom;
+            const offset = Math.max(toolbarBottom + 16, window.innerHeight / 4);
+            window.scrollBy({ top: range.getBoundingClientRect().top - offset, behavior: "instant" });
+        }
+
+        function jumpToBookmark() {
+            if (!Number.isInteger(bookmark?.page) || bookmark.page < 1) {
+                showToast("Select text to save a bookmark for this book.");
+                return;
+            }
+            if (isPdf) {
+                const host = pdfPageHost(bookmark.page);
+                if (!host) {
+                    showToast("The bookmarked page could not be found.", true);
+                    return;
+                }
+                if (!host.querySelector(".textLayer[data-ready]")) {
+                    pendingBookmarkPage = bookmark.page;
+                    host.scrollIntoView();
+                    return;
+                }
+            } else if (bookmark.page !== currentPage) {
+                const url = new URL(window.location.href);
+                url.searchParams.set("page", String(bookmark.page));
+                url.hash = bookmarkJumpHash;
+                window.location.assign(url);
+                return;
+            }
+            scrollToBookmarkRange(renderBookmark());
         }
 
         function loadBookmark() {
@@ -1765,8 +1820,12 @@
             const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
             const scope = readerTextScope(range);
             const quote = selection?.toString().trim();
-            if (!range || range.collapsed || !quote || !scope?.contains(range.commonAncestorContainer)) {
-                showToast("Select text in the book to bookmark.", true);
+            if (!range || range.collapsed || !quote) {
+                jumpToBookmark();
+                return;
+            }
+            if (!scope?.contains(range.commonAncestorContainer)) {
+                showToast("Select text within a book page to bookmark it.", true);
                 return;
             }
             if (!bookmarkHighlights) {
@@ -2383,16 +2442,36 @@
             window.addEventListener("storage", loadBookmark);
             if (isPdf) {
                 loadBookmark();
+                // The canvas renderer preloads nearby pages. Fetch annotations only as pages enter view.
+                const annotationObserver = new IntersectionObserver((entries, observer) => {
+                    for (const { target, isIntersecting } of entries) {
+                        if (isIntersecting) {
+                            observer.unobserve(target);
+                            const page = Number(target.dataset.pageNumber);
+                            loadSavedWords(page - 1);
+                            loadAiNotes(page - 1, page);
+                        }
+                    }
+                });
                 window.addEventListener("reader3:pdf-ready", (event) => {
                     const page = event.detail;
                     if (bookmark?.page === page) {
-                        renderBookmark();
+                        const range = renderBookmark();
+                        if (pendingBookmarkPage === page) {
+                            pendingBookmarkPage = null;
+                            scrollToBookmarkRange(range);
+                        }
                     }
-                    loadSavedWords(page - 1);
-                    loadAiNotes(page - 1, page);
+                    annotationObserver.observe(pdfPageHost(page));
                 });
             } else {
                 loadBookmark();
+                if (window.location.hash === bookmarkJumpHash) {
+                    const url = new URL(window.location.href);
+                    url.hash = "";
+                    history.replaceState(history.state, "", url);
+                    requestAnimationFrame(() => scrollToBookmarkRange(renderBookmark()));
+                }
                 // Vocabulary and AI notes can split or wrap the text nodes used by a saved range.
                 new MutationObserver(renderBookmark).observe(bookContent, { childList: true, subtree: true });
                 loadSavedWords().then(() => loadAiNotes());
@@ -2448,7 +2527,7 @@
             }
 
             history.scrollRestoration = "manual";
-            pdfPageHost(currentPage)?.scrollIntoView();
+            pdfPageHost(pendingBookmarkPage ?? currentPage)?.scrollIntoView();
             updateVisiblePage();
             window.addEventListener("scroll", () => {
                 if (scrollFrame === null) {
@@ -2515,6 +2594,7 @@
                             textContentSource: textContent, container, viewport,
                         });
                         await textLayer.render();
+                        container.dataset.ready = "true";
                         if (!textContent.items.some((item) => item.str?.trim())) {
                             const warning = document.createElement("div");
                             warning.className = "pdf-text-warning";

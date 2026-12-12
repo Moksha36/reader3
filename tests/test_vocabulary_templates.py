@@ -17,11 +17,11 @@ class FlashcardTemplateTests(unittest.TestCase):
         "Use this calculation as an example when solving the next problem.",
     ]
 
-    def render_flashcards(self, examples=None) -> BeautifulSoup:
+    def render_flashcards(self, examples=None, **overrides) -> BeautifulSoup:
         if examples is None:
             examples = self.EXAMPLES
         template = server.templates.env.get_template("flashcards.html")
-        html = template.render(
+        context = dict(
             request=SimpleNamespace(
                 url=SimpleNamespace(path="/vocabulary/flashcards", query="")
             ),
@@ -49,8 +49,17 @@ class FlashcardTemplateTests(unittest.TestCase):
             memorized_count=0,
             total_count=1,
             notes_by_id={"7": ""},
+            batch_offset=0,
+            active_index=0,
+            previous_batch_url=None,
+            next_batch_url=None,
         )
+        html = template.render(**(context | overrides))
         return BeautifulSoup(html, "html.parser")
+
+    def test_a_later_flashcard_batch_shows_its_position_in_the_full_deck(self):
+        page = self.render_flashcards(batch_offset=40, total_count=99)
+        self.assertEqual(page.select_one("#studyCounter").get_text(strip=True), "Card 41 of 99")
 
     def test_card_has_two_pronunciation_controls_without_rendering_general_meaning(self):
         page = self.render_flashcards()
