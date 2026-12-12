@@ -8,7 +8,7 @@ URL: https://54.85.201.147:8001/
 Username: reader
 
 
-Password: See your private Reader 3 login file.
+Password: DWXKwQTDXIePU_Hd1IRR8MuCUGXS9aSiOU3JM3ov
 
 
 ## Run it locally
