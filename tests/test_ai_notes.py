@@ -34,6 +34,28 @@ class AiNoteTests(unittest.TestCase):
         self.assertIn("Surrounding context:\nAfter many rounds", user_message)
         self.assertEqual(fake_client.responses.request["input"][0]["content"], server.AI_NOTE_SYSTEM_PROMPT)
 
+    def test_follow_up_includes_passage_and_ordered_conversation(self):
+        client = SimpleNamespace(responses=FakeResponses("A third answer."))
+        history = [
+            {"question": "What happened?", "answer": "He left."},
+            {"question": "Why?", "answer": "He was afraid."},
+        ]
+        with mock.patch.object(server, "openai_client", client):
+            server.answer_ai_note_question("He ran.", "Of what?", "The storm began.", history)
+        messages = client.responses.request["input"]
+        self.assertEqual([m["role"] for m in messages],
+                         ["system", "user", "assistant", "user", "assistant", "user"])
+        self.assertIn("The storm began.", messages[1]["content"])
+        self.assertIn("He ran.", messages[1]["content"])
+        self.assertIn("What happened?", messages[1]["content"])
+        self.assertEqual([m["content"] for m in messages[2:]],
+                         ["He left.", "Question:\nWhy?", "He was afraid.", "Question:\nOf what?"])
+
+    def test_follow_up_requires_a_question(self):
+        with self.assertRaises(HTTPException) as raised:
+            server.follow_up_ai_note(1, server.AiNoteFollowUp(question="  "))
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_question_returns_empty_without_openai_client(self):
         with mock.patch.object(server, "openai_client", None):
             self.assertEqual(server.answer_ai_note_question("text", "why?", ""), "")

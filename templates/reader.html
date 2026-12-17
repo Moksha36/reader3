@@ -382,6 +382,7 @@
             backdrop-filter: blur(18px);
         }
 
+        .ai-note-panel [hidden],
         .ai-note-panel[hidden] {
             display: none;
         }
@@ -459,9 +460,12 @@
             border-top: 1px solid rgba(255, 255, 255, 0.08);
         }
 
-        .ai-note-section[hidden],
-        .ai-note-section [hidden] {
-            display: none;
+        #ai-note-follow-up {
+            align-self: flex-end;
+        }
+
+        .ai-note-panel > * {
+            flex-shrink: 0;
         }
 
         .ai-note-question-input {
@@ -909,7 +913,7 @@
                 ></textarea>
                 <div class="ai-note-question-text" id="ai-note-question-text" hidden></div>
                 <div class="ai-note-actions" id="ai-note-actions">
-                    <span class="ai-note-hint">⌘/Ctrl + Enter to ask</span>
+                    <span class="ai-note-hint">Enter to ask · Shift+Enter for a new line</span>
                     <button type="button" class="ai-note-ask" id="ai-note-ask">Ask AI</button>
                 </div>
             </section>
@@ -917,6 +921,18 @@
                 <div class="ai-note-section-title">AI explanation</div>
                 <div class="ai-note-answer" id="ai-note-answer" aria-live="polite"></div>
             </section>
+            <div id="ai-note-thread" aria-live="polite"></div>
+            <button type="button" class="ai-note-ask" id="ai-note-follow-up" hidden>Follow up</button>
+            <form class="ai-note-section" id="ai-note-reply" hidden>
+                <label class="ai-note-section-title" for="ai-note-reply-input">Follow-up question</label>
+                <textarea class="ai-note-question-input" id="ai-note-reply-input" rows="2"
+                    placeholder="Ask about the answer…" maxlength="2000" required></textarea>
+                <div class="ai-note-actions">
+                    <span class="ai-note-hint">Enter to ask · Shift+Enter for a new line</span>
+                    <button type="submit" class="ai-note-ask">Ask AI</button>
+                </div>
+                <div class="ai-note-answer is-error" role="alert" hidden></div>
+            </form>
         </div>
     </div>
 
@@ -1863,6 +1879,13 @@
         const aiNoteReview = document.getElementById("ai-note-review");
         const aiNoteDelete = document.getElementById("ai-note-delete");
         const aiNoteClose = document.getElementById("ai-note-close");
+        const aiNoteThread = document.getElementById("ai-note-thread");
+        const followUpButton = document.getElementById("ai-note-follow-up");
+        const replyForm = document.getElementById("ai-note-reply");
+        const replyInput = document.getElementById("ai-note-reply-input");
+        const replySubmit = replyForm.querySelector("button");
+        const replyError = replyForm.querySelector('[role="alert"]');
+        const pendingReplies = new Set();
         const aiNotes = new Map();
         let aiNoteDraft = null;
         // "compose": typing a question; "pinned": stays until closed; "hover": follows the pointer.
@@ -1956,6 +1979,7 @@
             }
             hideMeaningTooltip();
             cancelAiNoteHide();
+            renderFollowUps(null);
             aiNoteDraft = payload;
             aiNoteMode = "compose";
             aiNoteActiveId = null;
@@ -1986,11 +2010,97 @@
             aiNoteQuestionText.textContent = note.question;
             aiNoteActions.hidden = true;
             setAiNoteAnswer(note.answer);
+            renderFollowUps(note);
+            aiNotePanel.scrollTop = 0;
             aiNoteReview.hidden = false;
             aiNoteDelete.hidden = false;
             aiNotePanel.hidden = false;
             positionAiNotePanel(rect);
         }
+
+        function renderFollowUps(note) {
+            aiNoteThread.replaceChildren();
+            for (const turn of note?.follow_ups || []) {
+                const section = document.createElement("section");
+                section.className = "ai-note-section";
+                const question = document.createElement("div");
+                question.className = "ai-note-question-text";
+                question.textContent = turn.question;
+                const answer = document.createElement("div");
+                answer.className = "ai-note-answer";
+                answer.textContent = turn.answer;
+                section.append(question, answer);
+                aiNoteThread.append(section);
+            }
+            aiNoteThread.hidden = !aiNoteThread.childElementCount;
+            replyForm.hidden = true;
+            followUpButton.hidden = !note;
+            followUpButton.disabled = pendingReplies.has(note?.id);
+            followUpButton.textContent = followUpButton.disabled ? "Asking…" : "Follow up";
+        }
+
+        function fitReplyPanel() {
+            const rect = aiNotePanel.getBoundingClientRect();
+            if (rect.bottom > window.innerHeight - 12) {
+                aiNotePanel.style.top = Math.max(12, window.innerHeight - rect.height - 12) + "px";
+            }
+            aiNotePanel.scrollTop = aiNotePanel.scrollHeight;
+        }
+
+        followUpButton.addEventListener("click", () => {
+            cancelAiNoteHide();
+            aiNoteMode = "compose";
+            followUpButton.hidden = true;
+            replyForm.hidden = false;
+            replyError.hidden = true;
+            replyInput.value = "";
+            replyInput.disabled = replySubmit.disabled = false;
+            replySubmit.textContent = "Ask AI";
+            fitReplyPanel();
+            replyInput.focus();
+        });
+
+        replyForm.addEventListener("submit", async event => {
+            event.preventDefault();
+            const id = aiNoteActiveId;
+            const note = aiNotes.get(id);
+            const question = replyInput.value.trim();
+            if (!note || !question || pendingReplies.has(id)) return;
+            pendingReplies.add(id);
+            replyInput.disabled = replySubmit.disabled = true;
+            replySubmit.textContent = "Asking…";
+            replyError.hidden = true;
+            try {
+                const response = await fetch(`/api/ai-notes/${id}/follow-up`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ question }),
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.detail || "Could not answer. Please try again.");
+                note.follow_ups = result.follow_ups;
+                pendingReplies.delete(id);
+                if (aiNoteActiveId === id) {
+                    aiNoteMode = "pinned";
+                    renderFollowUps(note);
+                    fitReplyPanel();
+                    aiNoteThread.lastElementChild.scrollIntoView({ block: "nearest" });
+                }
+            } catch (error) {
+                pendingReplies.delete(id);
+                if (aiNoteActiveId !== id) return;
+                aiNoteMode = "compose";
+                followUpButton.hidden = true;
+                replyForm.hidden = false;
+                replyInput.value = question;
+                replyInput.disabled = replySubmit.disabled = false;
+                replySubmit.textContent = "Try again";
+                replyError.textContent = error.message;
+                replyError.hidden = false;
+                fitReplyPanel();
+                replyInput.focus();
+            }
+        });
 
         async function submitAiNote() {
             const draft = aiNoteDraft;
@@ -2211,12 +2321,15 @@
         aiNoteReview.addEventListener("click", reviewActiveAiNote);
         aiNoteClose.addEventListener("click", hideAiNotePanel);
         aiNoteDelete.addEventListener("click", deleteActiveAiNote);
-        aiNoteQuestion.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        function askOnEnter(event) {
+            if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
-                submitAiNote();
+                if (event.target === replyInput) replyForm.requestSubmit();
+                else submitAiNote();
             }
-        });
+        }
+        aiNoteQuestion.addEventListener("keydown", askOnEnter);
+        replyInput.addEventListener("keydown", askOnEnter);
         aiNotePanel.addEventListener("keydown", (event) => {
             if (event.key === "Escape") {
                 event.stopPropagation();

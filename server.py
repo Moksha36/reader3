@@ -160,6 +160,10 @@ class AiNoteCreate(BaseModel):
     selection_anchor: Optional[dict] = None
 
 
+class AiNoteFollowUp(BaseModel):
+    question: str
+
+
 class ConceptCreate(BaseModel):
     book_id: str
     page_number: int
@@ -617,6 +621,13 @@ def ensure_ai_notes_table() -> bool:
                 )
                 cur.execute(
                     """
+                    ALTER TABLE ai_notes
+                    ADD COLUMN IF NOT EXISTS context TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS follow_ups JSONB NOT NULL DEFAULT '[]'::jsonb
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS ai_notes_location_idx
                     ON ai_notes (book_id, chapter_index, page_number)
                     """
@@ -665,7 +676,7 @@ def ensure_concepts_table() -> bool:
         return False
 
 
-def answer_ai_note_question(selected_text: str, question: str, context: str) -> str:
+def answer_ai_note_question(selected_text: str, question: str, context: str, history=()) -> str:
     if not openai_client:
         return ""
 
@@ -673,15 +684,19 @@ def answer_ai_note_question(selected_text: str, question: str, context: str) -> 
     if context:
         parts.append(f"Surrounding context:\n{context}")
     parts.append(f"Selected passage:\n{selected_text}")
+    messages = [{"role": "system", "content": AI_NOTE_SYSTEM_PROMPT}]
+    for turn in history:
+        parts.append(f"Question:\n{turn['question']}")
+        messages.append({"role": "user", "content": "\n\n".join(parts)})
+        messages.append({"role": "assistant", "content": turn["answer"]})
+        parts = []
     parts.append(f"Question:\n{question}")
+    messages.append({"role": "user", "content": "\n\n".join(parts)})
 
     try:
         response = openai_client.responses.create(
             model=TRANSLATION_MODEL,
-            input=[
-                {"role": "system", "content": AI_NOTE_SYSTEM_PROMPT},
-                {"role": "user", "content": "\n\n".join(parts)},
-            ],
+            input=messages,
             text={"format": {"type": "text"}},
         )
     except OpenAIError as exc:
@@ -701,6 +716,7 @@ def ai_note_json(row) -> dict:
         "answer": row[5],
         "selection_anchor": row[6],
         "created_at": row[7].isoformat(),
+        "follow_ups": row[8],
     }
 
 
@@ -1446,7 +1462,7 @@ def list_ai_notes(book_id: str, chapter_index: int, page_number: Optional[int] =
 
     safe_book_id = os.path.basename(book_id)
     query = """
-        SELECT id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+        SELECT id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at, follow_ups
         FROM ai_notes
         WHERE book_id = %s AND chapter_index = %s
     """
@@ -1500,10 +1516,10 @@ def create_ai_note(payload: AiNoteCreate):
             cur.execute(
                 """
                 INSERT INTO ai_notes (
-                    book_id, chapter_index, page_number, selected_text, question, answer, selection_anchor
+                    book_id, chapter_index, page_number, selected_text, question, answer, selection_anchor, context
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
-                RETURNING id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                RETURNING id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at, follow_ups
                 """,
                 (
                     safe_book_id,
@@ -1513,12 +1529,47 @@ def create_ai_note(payload: AiNoteCreate):
                     question,
                     answer,
                     json.dumps(payload.selection_anchor) if payload.selection_anchor else None,
+                    context,
                 ),
             )
             row = cur.fetchone()
         conn.commit()
 
     return ai_note_json(row)
+
+
+@app.post("/api/ai-notes/{note_id}/follow-up")
+def follow_up_ai_note(note_id: int, payload: AiNoteFollowUp):
+    question = payload.question.strip()
+    if not question or len(question) > AI_NOTE_MAX_QUESTION:
+        raise HTTPException(400, f"Enter a question of up to {AI_NOTE_MAX_QUESTION} characters.")
+    if not ensure_ai_notes_table() or not openai_client:
+        raise HTTPException(503, "AI notes are unavailable.")
+
+    with get_db_connection() as conn:
+        row = conn.execute("""
+            SELECT selected_text, context, question, answer, follow_ups
+            FROM ai_notes WHERE id = %s
+        """, (note_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "AI note not found.")
+
+    passage, context, original_question, original_answer, turns = row
+    history = [{"question": original_question, "answer": original_answer}, *turns]
+    answer = answer_ai_note_question(passage, question, context, history)
+    if not answer:
+        raise HTTPException(502, "The AI could not answer right now. Please try again.")
+
+    # Avoid holding a database lock while waiting for the model.
+    with get_db_connection() as conn:
+        updated = conn.execute("""
+            UPDATE ai_notes SET follow_ups = follow_ups || %s::jsonb
+            WHERE id = %s AND jsonb_array_length(follow_ups) = %s
+            RETURNING follow_ups
+        """, (json.dumps([{"question": question, "answer": answer}]), note_id, len(turns))).fetchone()
+        if not updated:
+            raise HTTPException(409, "This note changed. Reload the page and try again.")
+    return {"follow_ups": updated[0]}
 
 
 @app.delete("/api/ai-notes/{note_id}")

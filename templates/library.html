@@ -507,7 +507,7 @@
 
             <section class="book-grid" id="book-grid">
                 {% for book in books %}
-                    <article class="book-card">
+                    <article class="book-card" data-book-id="{{ book.id }}">
                         <div class="book-actions">
                             <form class="delete-form" method="post" action="/books/delete">
                                 <input type="hidden" name="book_id" value="{{ book.id }}">
@@ -619,6 +619,7 @@
         function createBookCard(book) {
             const card = document.createElement("article");
             card.className = "book-card";
+            card.dataset.bookId = book.id;
             card.innerHTML = `
                 <div class="book-actions">
                     <form class="delete-form" method="post" action="/books/delete">
@@ -652,28 +653,53 @@
             return card;
         }
 
+        function savedProgress(bookId) {
+            try {
+                return JSON.parse(localStorage.getItem("reader3-progress:" + bookId));
+            } catch {
+                return null;
+            }
+        }
+
+        function sortBooksByRecency() {
+            const cards = Array.from(bookGrid.children, card => {
+                const timestamp = savedProgress(card.dataset.bookId)?.updated_at;
+                return { card, time: Number.isFinite(timestamp) ? timestamp : 0 };
+            });
+            cards.sort((a, b) => b.time - a.time);
+            cards.forEach(({ card }, index) => {
+                if (bookGrid.children[index] !== card) {
+                    bookGrid.insertBefore(card, bookGrid.children[index]);
+                }
+            });
+        }
+
+        sortBooksByRecency();
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) sortBooksByRecency();
+        });
+        window.addEventListener("storage", event => {
+            if (event.key?.startsWith("reader3-progress:")) sortBooksByRecency();
+        });
+
         // Open the remembered section directly, including when a card was just uploaded.
         bookGrid.addEventListener("click", (event) => {
             const link = event.target.closest("a.book-open");
             if (!link) return;
             const url = new URL(link.href);
-            try {
-                const bookId = decodeURIComponent(url.pathname.split("/").pop());
-                const saved = JSON.parse(localStorage.getItem("reader3-progress:" + bookId));
-                if (Number.isInteger(saved?.page) && saved.page > 1) {
-                    url.searchParams.set("page", saved.page);
-                } else {
-                    url.searchParams.delete("page");
-                }
-                link.href = url.href;
-            } catch {
-                // The reader also handles direct links when browser storage is unavailable.
+            const saved = savedProgress(link.closest(".book-card").dataset.bookId);
+            if (Number.isInteger(saved?.page) && saved.page > 1) {
+                url.searchParams.set("page", saved.page);
+            } else {
+                url.searchParams.delete("page");
             }
+            link.href = url.href;
         });
 
         function prependBookCard(book) {
             emptyState.classList.add("hidden");
             bookGrid.prepend(createBookCard(book));
+            sortBooksByRecency();
         }
 
         function pollUploadJob(jobId) {
