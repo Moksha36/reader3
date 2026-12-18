@@ -389,6 +389,7 @@
 
         .ai-note-header {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 0.75rem;
@@ -405,6 +406,7 @@
 
         .ai-note-header-actions {
             display: flex;
+            flex-wrap: wrap;
             gap: 0.4rem;
         }
 
@@ -427,6 +429,7 @@
         }
 
         .ai-note-ask {
+            flex-shrink: 0;
             border-color: rgba(126, 172, 255, 0.45);
             background: rgba(126, 172, 255, 0.16);
             color: #dbe7ff;
@@ -784,7 +787,8 @@
             </div>
             <div class="controls-right">
                 <button type="button" class="control-btn is-accent" id="save-word-btn">New Words</button>
-                <button type="button" class="control-btn is-accent" id="ai-note-btn">AI Note</button>
+                <button type="button" class="control-btn is-accent" id="ai-note-btn"
+                    title="Explain selected text (E)" aria-keyshortcuts="E">Explanation</button>
                 <button type="button" class="control-btn" id="bookmark-btn">Bookmark</button>
                 <button type="button" class="control-btn is-accent" id="save-concept-btn">Save Concept</button>
                 <a href="/vocabulary/flashcards?book_id={{ book_id|urlencode }}" class="home-link">Flashcards</a>
@@ -903,7 +907,7 @@
         </div>
         <div class="ai-note-panel" id="ai-note-panel" role="dialog" aria-label="AI note" hidden>
             <div class="ai-note-header">
-                <span class="ai-note-label">AI Note</span>
+                <span class="ai-note-label">Explanation</span>
                 <div class="ai-note-header-actions">
                     <button type="button" class="ai-note-icon-btn" id="ai-note-review" hidden>Review</button>
                     <button type="button" class="ai-note-icon-btn" id="ai-note-delete" hidden>Delete</button>
@@ -1903,7 +1907,7 @@
         const pendingReplies = new Set();
         const aiNotes = new Map();
         let aiNoteDraft = null;
-        // "compose": typing a question; "pinned": stays until closed; "hover": follows the pointer.
+        // Only unsent drafts stay open independently of the pointer.
         let aiNoteMode = null;
         let aiNoteActiveId = null;
         let aiNoteHideTimer = null;
@@ -1948,11 +1952,17 @@
         }
 
         function scheduleAiNoteHide() {
-            if (aiNoteMode !== "hover") {
+            if (!aiNoteMode || aiNoteMode === "compose" || aiNoteHideTimer !== null) {
                 return;
             }
-            cancelAiNoteHide();
-            aiNoteHideTimer = window.setTimeout(hideAiNotePanel, 180);
+            aiNoteHideTimer = window.setTimeout(hideAiNotePanel, 160);
+        }
+
+        function trackSubmittedNote() {
+            aiNoteMode = "pending";
+            if (window.matchMedia("(any-hover: hover)").matches && !aiNotePanel.matches(":hover")) {
+                hideAiNotePanel();
+            }
         }
 
         function hideAiNotePanel() {
@@ -1965,18 +1975,16 @@
 
         function positionAiNotePanel(rect) {
             const margin = 12;
-            const panelRect = aiNotePanel.getBoundingClientRect();
-            let top = rect.bottom + margin;
-            if (top + panelRect.height > window.innerHeight - margin) {
-                const above = rect.top - panelRect.height - margin;
-                top = above >= margin ? above : window.innerHeight - panelRect.height - margin;
-            }
-            const left = Math.min(
-                window.innerWidth - panelRect.width - margin,
-                Math.max(margin, rect.left + (rect.width / 2) - (panelRect.width / 2))
-            );
-            aiNotePanel.style.top = Math.max(margin, top) + "px";
-            aiNotePanel.style.left = left + "px";
+            const below = window.innerHeight - rect.bottom - 2 * margin;
+            const above = rect.top - 2 * margin;
+            const useAbove = below < 200 && above > below;
+            const space = useAbove ? above : below;
+            aiNotePanel.style.maxHeight = `min(72vh, 640px, ${Math.max(200, space)}px)`;
+            const panel = aiNotePanel.getBoundingClientRect();
+            const top = useAbove ? rect.top - margin - panel.height : rect.bottom + margin;
+            const left = rect.left + (rect.width - panel.width) / 2;
+            aiNotePanel.style.top = Math.max(margin, Math.min(top, window.innerHeight - panel.height - margin)) + "px";
+            aiNotePanel.style.left = Math.max(margin, Math.min(left, document.documentElement.clientWidth - panel.width - margin)) + "px";
         }
 
         function setAiNoteAnswer(text, state = "") {
@@ -1989,7 +1997,7 @@
         function openAiNoteComposer() {
             const payload = selectedNotePayload();
             if (!payload) {
-                showToast("Select a line or a few lines in the page, then click AI Note.", true);
+                showToast("Select text, then press E or click Explanation.", true);
                 return;
             }
             hideMeaningTooltip();
@@ -2085,6 +2093,7 @@
             replyInput.disabled = replySubmit.disabled = true;
             replySubmit.textContent = "Asking…";
             replyError.hidden = true;
+            trackSubmittedNote();
             try {
                 const response = await fetch(`/api/ai-notes/${id}/follow-up`, {
                     method: "POST",
@@ -2096,14 +2105,18 @@
                 note.follow_ups = result.follow_ups;
                 pendingReplies.delete(id);
                 if (aiNoteActiveId === id) {
-                    aiNoteMode = "pinned";
+                    aiNoteMode = "answered";
                     renderFollowUps(note);
                     fitReplyPanel();
                     aiNoteThread.lastElementChild.scrollIntoView({ block: "nearest" });
                 }
             } catch (error) {
                 pendingReplies.delete(id);
-                if (aiNoteActiveId !== id) return;
+                if (aiNoteActiveId !== id) {
+                    showToast("Follow-up failed. Reopen the note to try again.", true);
+                    return;
+                }
+                cancelAiNoteHide();
                 aiNoteMode = "compose";
                 followUpButton.hidden = true;
                 replyForm.hidden = false;
@@ -2127,6 +2140,8 @@
             aiNoteQuestion.disabled = true;
             aiNoteAsk.textContent = "Asking…";
             setAiNoteAnswer("Thinking…", "loading");
+            window.getSelection()?.removeAllRanges();
+            trackSubmittedNote();
 
             try {
                 const response = await fetch("/api/ai-notes", {
@@ -2148,12 +2163,15 @@
                 }
                 aiNotes.set(result.id, result);
                 highlightAiNote(result);
-                window.getSelection()?.removeAllRanges();
                 if (aiNoteDraft === draft) {
-                    showAiNote(result, aiNoteRect(result.id) || draft.rect, "pinned");
+                    showAiNote(result, aiNoteRect(result.id) || draft.rect, "answered");
                 }
             } catch (error) {
-                if (aiNoteDraft === draft) {
+                if (aiNoteDraft !== draft) {
+                    showToast(error.message || "Could not save AI note.", true);
+                } else {
+                    cancelAiNoteHide();
+                    aiNoteMode = "compose";
                     setAiNoteAnswer(error.message || "Something went wrong.", "error");
                     aiNoteAsk.disabled = false;
                     aiNoteQuestion.disabled = false;
@@ -2352,9 +2370,12 @@
             }
         });
         aiNotePanel.addEventListener("pointerenter", cancelAiNoteHide);
-        aiNotePanel.addEventListener("pointerleave", scheduleAiNoteHide);
+        aiNotePanel.addEventListener("pointerleave", (event) => {
+            if (event.pointerType === "touch") return;
+            if (aiNoteMode !== "compose") hideAiNotePanel();
+        });
         document.addEventListener("pointerdown", (event) => {
-            if (aiNoteMode !== "pinned" || aiNotePanel.contains(event.target)) {
+            if (!aiNoteMode || aiNoteMode === "compose" || aiNotePanel.contains(event.target)) {
                 return;
             }
             hideAiNotePanel();
@@ -2404,13 +2425,16 @@
                 scheduleAiNoteHide();
             }
         });
-        window.addEventListener("scroll", () => {
-            if (aiNoteMode === "hover") {
+        window.addEventListener("scroll", (event) => {
+            if (aiNotePanel.contains(event.target)) return;
+            if (aiNoteMode && aiNoteMode !== "compose") {
                 hideAiNotePanel();
             }
         }, true);
         window.addEventListener("resize", () => {
-            if (aiNoteMode === "hover") {
+            if (aiNoteMode === "compose") {
+                positionAiNotePanel(aiNoteDraft?.rect || aiNoteRect(aiNoteActiveId) || aiNotePanel.getBoundingClientRect());
+            } else if (aiNoteMode) {
                 hideAiNotePanel();
             }
         });
@@ -2581,7 +2605,11 @@
                 return;
             }
 
-            if (event.key.toLowerCase() === "n" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+            if (event.key.toLowerCase() === "e" && !event.repeat) {
+                event.preventDefault();
+                openAiNoteComposer();
+            } else if (event.key.toLowerCase() === "n") {
                 event.preventDefault();
                 saveSelectedWord();
             }
