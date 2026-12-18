@@ -13,6 +13,25 @@ const window = {};
 vm.runInNewContext(source, { window });
 const api = window.Reader3ReaderInteractions;
 
+test("deleting a card preserves EPUB contents and clears only matching PDF overlays", () => {
+  const key = "0:1:example";
+  const children = [{ textContent: "example" }, { tagName: "EM" }];
+  let restored, removed = 0;
+  const overlay = {
+    dataset: { key },
+    classList: { contains: name => name === "pdf-highlight" },
+    remove: () => removed++,
+  };
+  const marks = [
+    { dataset: { key }, childNodes: children, classList: { contains: () => false },
+      replaceWith: (...nodes) => { restored = nodes; } },
+    overlay, { ...overlay }, { ...overlay, dataset: { key: "0:2:example" } },
+  ];
+  api.removeSavedWordHighlights({ querySelectorAll: () => marks }, key);
+  assert.deepEqual(restored, children);
+  assert.equal(removed, 2);
+});
+
 test("identifies a repeated PDF column gutter but ignores a full-width page", () => {
   const twoColumns = Array.from({ length: 12 }, (_, row) => [
     { left: 52, right: 448, top: 50 + row * 20, bottom: 64 + row * 20 },

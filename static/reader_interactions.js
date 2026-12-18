@@ -286,6 +286,14 @@
     return null;
   }
 
+  function removeSavedWordHighlights(scope, key) {
+    scope.querySelectorAll(".saved-word").forEach(mark => {
+      if (mark.dataset.key !== key) return;
+      if (mark.classList.contains("pdf-highlight")) mark.remove();
+      else mark.replaceWith(...mark.childNodes);
+    });
+  }
+
   function makeSavedWordInteractive(element, word) {
     element.tabIndex = 0;
     element.setAttribute("role", "button");
@@ -316,6 +324,7 @@
     savedWordAtPoint,
     sentenceForOffset,
     makeSavedWordInteractive,
+    removeSavedWordHighlights,
     setTooltipVisible,
     textOffsetForPoint,
     textPointAtOffset,

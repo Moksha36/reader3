@@ -1285,7 +1285,7 @@ def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] 
             if page_number is not None:
                 cur.execute(
                     """
-                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor
+                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor, id
                     FROM new_words
                     WHERE book_id = %s AND chapter_index = %s AND page_number = %s
                     ORDER BY created_at ASC, id ASC
@@ -1295,7 +1295,7 @@ def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] 
             else:
                 cur.execute(
                     """
-                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor
+                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor, id
                     FROM new_words
                     WHERE book_id = %s AND chapter_index = %s
                     ORDER BY created_at ASC, id ASC
@@ -1316,6 +1316,7 @@ def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] 
                 "ai_explanation": row[4],
                 "memorized": row[5],
                 "selection_anchor": row[6],
+                "id": row[7],
             }
             for row in rows
         ],
@@ -2036,11 +2037,8 @@ async def toggle_vocabulary_word(
     return RedirectResponse(url=return_to, status_code=303)
 
 
-@app.post("/vocabulary/delete")
-async def delete_vocabulary_word(
-    word_id: int = Form(...),
-    return_to: str = Form("/vocabulary"),
-):
+@app.delete("/api/vocabulary/{word_id}", status_code=204)
+def delete_vocabulary_card(word_id: int):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -2055,6 +2053,13 @@ async def delete_vocabulary_word(
             )
         conn.commit()
 
+
+@app.post("/vocabulary/delete")
+def delete_vocabulary_word(
+    word_id: int = Form(...),
+    return_to: str = Form("/vocabulary"),
+):
+    delete_vocabulary_card(word_id)
     return RedirectResponse(url=return_to, status_code=303)
 
 

@@ -582,10 +582,16 @@
         }
 
         .meaning-tooltip-word {
+            flex: 1;
             color: #fffdf8;
             font-size: 1.05rem;
             font-weight: 750;
             overflow-wrap: anywhere;
+        }
+
+        .meaning-tooltip-delete {
+            color: #ffb4b4;
+            border-color: rgba(255, 180, 180, 0.32);
         }
 
         .meaning-tooltip-pronounce {
@@ -877,7 +883,7 @@
         </div>
 
         <div class="reader-toast" id="reader-toast" role="status" aria-live="polite"></div>
-        <div class="meaning-tooltip" id="meaning-tooltip" role="tooltip" aria-hidden="true" inert>
+        <div class="meaning-tooltip" id="meaning-tooltip" role="dialog" aria-labelledby="meaning-tooltip-word" aria-hidden="true" inert>
             <div class="meaning-tooltip-header">
                 <div class="meaning-tooltip-word" id="meaning-tooltip-word"></div>
                 <button
@@ -889,6 +895,8 @@
                 >
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zm-2.5-8.6v2.07a7 7 0 0 1 0 13.06v2.07a9 9 0 0 0 0-17.2z"/></svg>
                 </button>
+                <button type="button" class="ai-note-icon-btn meaning-tooltip-delete"
+                    id="meaning-tooltip-delete" disabled>Delete</button>
             </div>
             <div class="meaning-tooltip-title">Context meaning</div>
             <div class="meaning-tooltip-text" id="meaning-tooltip-text"></div>
@@ -953,6 +961,9 @@
         const meaningTooltipWord = document.getElementById("meaning-tooltip-word");
         const meaningTooltipText = document.getElementById("meaning-tooltip-text");
         const meaningTooltipPronounce = document.getElementById("meaning-tooltip-pronounce");
+        const meaningTooltipDelete = document.getElementById("meaning-tooltip-delete");
+        const deletingCardIds = new Set();
+        const deletedCardIds = new Set();
         const bookId = {{ book_id | tojson }};
         const currentPage = {{ current_page }};
         const currentChapterIndex = {{ current_chapter_index }};
@@ -1357,12 +1368,15 @@
         }
 
         function rememberSavedWordEntry(entry, chapterIndex = currentChapterIndex) {
+            // A chapter request started before deletion can still return the removed card.
+            if (deletedCardIds.has(entry.id)) return null;
             const pageNumber = entry.page_number ?? currentVocabularyPage;
             const key = savedWordKey(chapterIndex, pageNumber, entry.word);
             savedWords.add(key);
 
             const contextMeaning = extractContextMeaning(entry.ai_explanation || "");
             savedWordEntries.set(key, {
+                id: entry.id,
                 word: cleanText(entry.word || ""),
                 meaning: contextMeaning,
             });
@@ -1452,6 +1466,7 @@
             meaningTooltipText.textContent = entry?.meaning || "AI explanation is still being generated.";
             meaningTooltipPronounce.dataset.pronunciation = word;
             meaningTooltipPronounce.disabled = !word || !window.Reader3Speech.isSupported();
+            meaningTooltipDelete.disabled = !entry?.id || deletingCardIds.has(entry.id);
             meaningTooltip.classList.add("visible");
             window.Reader3ReaderInteractions.setTooltipVisible(meaningTooltip, true);
             positionMeaningTooltip(target);
@@ -1600,7 +1615,7 @@
                         await new Promise((resume) => setTimeout(resume, 0));
                         sliceStart = performance.now();
                     }
-                    rememberSavedWordEntry(entry, chapterIndex);
+                    if (!rememberSavedWordEntry(entry, chapterIndex)) continue;
                     if (isPdf) {
                         highlightPdfEntry(entry, chapterIndex);
                     } else {
@@ -2404,6 +2419,30 @@
         closeSidebarButton.addEventListener("click", closeSidebar);
         sidebarScrim.addEventListener("click", closeSidebar);
         saveWordButton.addEventListener("click", saveSelectedWord);
+        meaningTooltipDelete.addEventListener("click", async () => {
+            const key = activeMeaningTarget?.dataset.key;
+            const entry = savedWordEntries.get(key);
+            if (!entry?.id || deletingCardIds.has(entry.id)) return;
+
+            deletingCardIds.add(entry.id);
+            meaningTooltipDelete.disabled = true;
+            try {
+                const response = await fetch(`/api/vocabulary/${entry.id}`, { method: "DELETE" });
+                if (!response.ok) throw new Error("Delete failed");
+                deletedCardIds.add(entry.id);
+                if (savedWordEntries.get(key)?.id !== entry.id) return;
+                if (activeMeaningTarget?.dataset.key === key) hideMeaningTooltip();
+                savedWords.delete(key);
+                savedWordEntries.delete(key);
+                window.Reader3ReaderInteractions.removeSavedWordHighlights(bookContent, key);
+                showToast("Flashcard deleted.");
+            } catch {
+                showToast("Could not delete the flashcard. Please try again.", true);
+            } finally {
+                deletingCardIds.delete(entry.id);
+                if (activeMeaningTarget?.dataset.key === key) meaningTooltipDelete.disabled = false;
+            }
+        });
         meaningTooltipPronounce.addEventListener("click", () => {
             window.Reader3Speech.speak(meaningTooltipPronounce.dataset.pronunciation || "");
         });
@@ -2499,7 +2538,7 @@
             }
             event.preventDefault();
             handleSavedWordPointerEnter(target);
-            meaningTooltipPronounce.focus();
+            (meaningTooltipPronounce.disabled ? meaningTooltipDelete : meaningTooltipPronounce).focus();
         });
         window.addEventListener("scroll", hideMeaningTooltip, true);
         window.addEventListener("resize", hideMeaningTooltip);
