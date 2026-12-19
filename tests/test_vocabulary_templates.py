@@ -59,6 +59,14 @@ class FlashcardTemplateTests(unittest.TestCase):
         html = template.render(**(context | overrides))
         return BeautifulSoup(html, "html.parser")
 
+    def test_ai_panel_has_no_manual_or_automatic_note_save(self):
+        page = self.render_flashcards()
+        self.assertIsNotNone(page.select_one("#askNote"))
+        self.assertIsNotNone(page.select_one("#previousNote"))
+        self.assertIsNone(page.select_one("#saveNote"))
+        self.assertNotIn("saveNote(", str(page))
+        self.assertNotIn("/note`", str(page))
+
     def test_a_later_flashcard_batch_shows_its_position_in_the_full_deck(self):
         page = self.render_flashcards(batch_offset=40, total_count=99)
         self.assertEqual(page.select_one("#studyCounter").get_text(strip=True), "Card 41 of 99")

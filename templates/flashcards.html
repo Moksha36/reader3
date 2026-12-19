@@ -269,7 +269,7 @@
         .note-textarea {
             flex: 1;
             width: 100%;
-            min-height: 340px;
+            min-height: 115px;
             resize: none;
             padding: 0.95rem;
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -294,6 +294,43 @@
             gap: 0.75rem;
             margin-top: 0.9rem;
         }
+
+        #previousNote { margin-bottom: 0.7rem; color: var(--muted); font-size: 0.9rem; }
+        #previousNote summary { cursor: pointer; }
+        #previousNote p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; }
+
+        .note-panel-footer .action-btn, .reply-composer .action-btn {
+            padding: 0.45rem 0.8rem;
+            min-height: 36px;
+            white-space: nowrap;
+        }
+
+        .note-panel .action-btn:disabled { opacity: 0.55; cursor: default; }
+        .note-hint { margin: 0; color: var(--muted); font-size: 0.75rem; }
+        .note-chat { margin-top: 0.85rem; border-top: 1px solid var(--panel-border); }
+        .note-thread {
+            position: relative;
+            max-height: 225px;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            font-size: 0.91rem;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+
+        .note-thread p { margin: 0.35rem 0; white-space: pre-wrap; }
+        .note-thread details { color: var(--muted); margin: 0.7rem 0 0.35rem; }
+        .note-thread summary {
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .note-thread strong { color: var(--accent); font-size: 0.8rem; }
+        .reply-composer:not([hidden]) { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.65rem; }
+        .note-panel .reply-input { min-height: 0; min-width: 0; padding: 0.55rem 0.7rem; }
+        #replyStatus:not(:empty) { margin-top: 0.5rem; }
 
         .note-status {
             color: var(--muted);
@@ -768,16 +805,29 @@
                                 <h2 class="note-panel-title" id="notePanelTitle">Notes &amp; thoughts</h2>
                                 <p class="note-panel-word" id="notePanelWord"></p>
                             </div>
+                            <details id="previousNote" hidden>
+                                <summary>Previous note</summary>
+                                <p></p>
+                            </details>
                             <textarea
                                 class="note-textarea"
                                 id="noteTextarea"
                                 maxlength="20000"
-                                placeholder="Write notes, connections, examples, or anything you want to remember…"
+                                placeholder="Write a thought, ask a question, or try using the word in a sentence…"
                                 aria-label="Notes for the active flashcard"
                             ></textarea>
                             <div class="note-panel-footer">
-                                <span class="note-status" id="noteStatus" role="status" aria-live="polite">Saved</span>
-                                <button type="button" class="action-btn is-accent" id="saveNote">Save note</button>
+                                <p class="note-hint">Enter to ask AI<br>Shift+Enter for a new line</p>
+                                <button type="button" class="action-btn is-accent" id="askNote">Ask AI</button>
+                            </div>
+                            <div id="replyStatus" class="note-status" role="status"></div>
+                            <div class="note-chat" id="noteChat" hidden>
+                                <div id="noteThread" class="note-thread" aria-live="polite" tabindex="0" aria-label="AI conversation"></div>
+                                <div class="reply-composer">
+                                    <textarea id="followUp" class="note-textarea reply-input" rows="1" maxlength="20000"
+                                        placeholder="Ask a follow-up…" aria-label="Follow-up question"></textarea>
+                                    <button type="button" class="action-btn" id="sendFollowUp">Send</button>
+                                </div>
                             </div>
                         </aside>
                     </div>
@@ -850,28 +900,32 @@
             const memorizedForm = document.getElementById("memorizedForm");
             const noteTextarea = document.getElementById("noteTextarea");
             const notePanelWord = document.getElementById("notePanelWord");
-            const noteStatus = document.getElementById("noteStatus");
-            const saveNoteButton = document.getElementById("saveNote");
+            const previousNote = document.getElementById("previousNote");
+            const questionDrafts = new Map();
             const pronounceButtons = Array.from(document.querySelectorAll(".pronounce-button"));
             const notesById = new Map(Object.entries({{ notes_by_id | tojson }}));
-            const noteSaveChains = new Map();
-            const dirtyNoteIds = new Set();
+            const repliesById = new Map(Object.entries({{ replies_by_id | default({}) | tojson }}));
+            const pendingReplies = new Set();
+            const replyErrors = new Map();
+            const followUpDrafts = new Map();
+            const askNote = document.getElementById("askNote");
+            const followUp = document.getElementById("followUp");
+            const sendFollowUp = document.getElementById("sendFollowUp");
+            const noteChat = document.getElementById("noteChat");
+            const noteThread = document.getElementById("noteThread");
+            const replyStatus = document.getElementById("replyStatus");
             const batchOffset = {{ batch_offset | tojson }};
             const deckSize = {{ total_count | tojson }};
             const previousBatch = {{ previous_batch_url | tojson }};
             const nextBatch = {{ next_batch_url | tojson }};
 
             let currentIndex = {{ active_index | tojson }};
-            let noteSaveTimer = null;
-            let openingBatch = false;
-
             function currentCard() {
                 return cards[currentIndex];
             }
 
             function setActiveCard(nextIndex) {
                 window.Reader3Speech.stop();
-                flushActiveNote();
                 cards[currentIndex].hidden = true;
                 cards[currentIndex].classList.remove("is-active");
 
@@ -918,91 +972,78 @@
                 deleteWordId.value = wordId;
             }
 
-            function setNoteStatus(message, isError = false) {
-                noteStatus.textContent = message;
-                noteStatus.classList.toggle("is-error", isError);
-            }
-
             function syncNotePanel() {
                 const card = currentCard();
                 const wordId = card.dataset.wordId;
                 const word = card.querySelector(".word").textContent.trim();
                 notePanelWord.textContent = `For “${word}”`;
-                noteTextarea.value = notesById.get(wordId) || "";
-                setNoteStatus("Saved");
+                previousNote.hidden = !notesById.get(wordId);
+                previousNote.open = false;
+                previousNote.querySelector("p").textContent = notesById.get(wordId) || "";
+                noteTextarea.value = questionDrafts.get(wordId) || "";
+                renderReplies(wordId);
             }
 
-            function saveNote(wordId, note) {
-                notesById.set(wordId, note);
-                const previousSave = noteSaveChains.get(wordId) || Promise.resolve();
-                const nextSave = previousSave
-                    .catch(() => null)
-                    .then(() => fetch(`/api/vocabulary/${encodeURIComponent(wordId)}/note`, {
+            function renderReplies(wordId) {
+                if (currentCard().dataset.wordId !== wordId) return;
+                const turns = repliesById.get(wordId) || [];
+                noteChat.hidden = !turns.length;
+                followUp.value = followUpDrafts.get(wordId) || "";
+                noteThread.replaceChildren();
+                for (const {question, answer} of turns) {
+                    const details = document.createElement("details");
+                    const summary = document.createElement("summary");
+                    summary.textContent = "You · " + question;
+                    const fullText = document.createElement("p");
+                    fullText.textContent = question;
+                    details.append(summary, fullText);
+                    const label = document.createElement("strong");
+                    label.textContent = "AI reply";
+                    const text = document.createElement("p");
+                    text.textContent = answer;
+                    noteThread.append(details, label, text);
+                }
+                noteThread.scrollTop = noteThread.querySelector("details:last-of-type")?.offsetTop || 0;
+                updateReplyStatus(wordId);
+            }
+
+            function updateReplyStatus(wordId) {
+                if (currentCard().dataset.wordId !== wordId) return;
+                const pending = pendingReplies.has(wordId);
+                askNote.disabled = pending || !noteTextarea.value.trim();
+                sendFollowUp.disabled = pending || !followUp.value.trim();
+                replyStatus.textContent = pending ? "Thinking…" : replyErrors.get(wordId) || "";
+                replyStatus.classList.toggle("is-error", replyErrors.has(wordId));
+            }
+
+            async function requestReply(input) {
+                const id = currentCard().dataset.wordId;
+                const message = input.value.trim();
+                if (!message || pendingReplies.has(id)) return;
+                pendingReplies.add(id);
+                replyErrors.delete(id);
+                updateReplyStatus(id);
+                try {
+                    const response = await fetch(`/api/vocabulary/${id}/reply`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ note }),
-                        keepalive: true,
-                    }))
-                    .then((response) => {
-                        if (!response.ok) {
-                            throw new Error("Note could not be saved.");
-                        }
-                        if (notesById.get(wordId) === note) {
-                            dirtyNoteIds.delete(wordId);
-                        }
-                        if (currentCard().dataset.wordId === wordId && noteTextarea.value === note) {
-                            setNoteStatus("Saved");
-                        }
-                    })
-                    .catch((error) => {
-                        if (currentCard().dataset.wordId === wordId) {
-                            setNoteStatus(error.message || "Note could not be saved.", true);
-                        }
+                        body: JSON.stringify({ note: message }),
                     });
-                noteSaveChains.set(wordId, nextSave);
-                return nextSave;
-            }
-
-            function flushActiveNote() {
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                    noteSaveTimer = null;
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.detail || "Could not get a reply.");
+                    repliesById.set(id, result.replies);
+                    const drafts = input === followUp ? followUpDrafts : questionDrafts;
+                    if (drafts.get(id)?.trim() === message) {
+                        drafts.delete(id);
+                        if (currentCard().dataset.wordId === id) input.value = "";
+                    }
+                    renderReplies(id);
+                } catch (error) {
+                    replyErrors.set(id, error.message || "Could not get a reply. Please retry.");
+                } finally {
+                    pendingReplies.delete(id);
+                    updateReplyStatus(id);
                 }
-                const wordId = currentCard().dataset.wordId;
-                const note = noteTextarea.value;
-                if (dirtyNoteIds.has(wordId)) {
-                    return saveNote(wordId, note);
-                }
-            }
-
-            async function openBatch(url) {
-                if (!url || openingBatch) {
-                    return;
-                }
-                openingBatch = true;
-                const wordId = currentCard().dataset.wordId;
-                await flushActiveNote();
-                if (!dirtyNoteIds.has(wordId)) {
-                    window.location.assign(url);
-                } else {
-                    openingBatch = false;
-                }
-            }
-
-            function scheduleNoteSave() {
-                const wordId = currentCard().dataset.wordId;
-                const note = noteTextarea.value;
-                notesById.set(wordId, note);
-                dirtyNoteIds.add(wordId);
-                setNoteStatus("Unsaved changes");
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                }
-                noteSaveTimer = window.setTimeout(() => {
-                    noteSaveTimer = null;
-                    setNoteStatus("Saving…");
-                    saveNote(wordId, note);
-                }, 700);
             }
 
             cards.forEach((card) => {
@@ -1026,7 +1067,7 @@
                 if (currentIndex > 0) {
                     setActiveCard(currentIndex - 1);
                 } else {
-                    openBatch(previousBatch);
+                    window.location.assign(previousBatch);
                 }
             });
 
@@ -1034,7 +1075,7 @@
                 if (currentIndex < cards.length - 1) {
                     setActiveCard(currentIndex + 1);
                 } else {
-                    openBatch(nextBatch);
+                    window.location.assign(nextBatch);
                 }
             });
 
@@ -1042,21 +1083,22 @@
                 flipCurrentCard();
             });
 
-            noteTextarea.addEventListener("input", scheduleNoteSave);
-            saveNoteButton.addEventListener("click", () => {
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                    noteSaveTimer = null;
-                }
-                setNoteStatus("Saving…");
-                saveNote(currentCard().dataset.wordId, noteTextarea.value);
-            });
-
-            window.addEventListener("pagehide", () => {
-                flushActiveNote();
-                window.Reader3Speech.stop();
-            });
-            window.addEventListener("pageshow", () => { openingBatch = false; });
+            for (const input of [noteTextarea, followUp]) {
+                input.addEventListener("input", () => {
+                    const id = currentCard().dataset.wordId;
+                    const drafts = input === followUp ? followUpDrafts : questionDrafts;
+                    drafts.set(id, input.value);
+                    updateReplyStatus(id);
+                });
+                input.addEventListener("keydown", event => {
+                    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+                    event.preventDefault();
+                    if (!event.repeat) requestReply(input);
+                });
+            }
+            askNote.addEventListener("click", () => requestReply(noteTextarea));
+            sendFollowUp.addEventListener("click", () => requestReply(followUp));
+            window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
             document.addEventListener("keydown", (event) => {
                 const tagName = event.target instanceof HTMLElement ? event.target.tagName : "";

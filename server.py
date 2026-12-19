@@ -586,7 +586,8 @@ def ensure_new_words_table() -> bool:
                 cur.execute(
                     """
                     ALTER TABLE new_words
-                    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT ''
+                    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS note_replies JSONB NOT NULL DEFAULT '[]'::jsonb
                     """
                 )
                 cur.execute(
@@ -1826,7 +1827,7 @@ def vocabulary_flashcards_view(
         batch_offset = (batch - 1) * FLASHCARD_BATCH_SIZE
         rows = conn.execute(
             f"""
-            SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note
+            SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note, note_replies
             FROM new_words
             {where}
             ORDER BY memorized ASC, created_at DESC, id DESC
@@ -1845,7 +1846,10 @@ def vocabulary_flashcards_view(
 
     books_by_id = {key: load_book_cached(key) for key in {row[1] for row in rows}}
     flashcards = []
-    for word_id, row_book_id, chapter_index, word, sentence, explanation, memorized, note in rows:
+    replies_by_id = {}
+    for word_id, row_book_id, chapter_index, word, sentence, explanation, memorized, note, replies in rows:
+        if replies:
+            replies_by_id[str(word_id)] = replies
         row_book = books_by_id.get(row_book_id)
         flashcards.append({
             "id": word_id,
@@ -1868,6 +1872,7 @@ def vocabulary_flashcards_view(
         "memorized_count": memorized_count,
         "total_count": total_count,
         "notes_by_id": notes_by_id,
+        "replies_by_id": replies_by_id,
         "batch_offset": batch_offset,
         "active_index": len(flashcards) - 1 if last and flashcards else 0,
         "previous_batch_url": batch_url(batch - 1, open_last=True) if batch > 1 else None,
@@ -1957,32 +1962,62 @@ def add_dictionary_meaning(word_id: int):
     return {"dictionary_meaning": meaning}
 
 
-@app.post("/api/vocabulary/{word_id}/note")
-async def update_vocabulary_note(word_id: int, payload: VocabularyNoteUpdate):
+@app.post("/api/vocabulary/{word_id}/reply")
+def reply_to_vocabulary_note(word_id: int, payload: VocabularyNoteUpdate):
+    message = payload.note.strip()
+    if not message or len(message) > 20_000:
+        raise HTTPException(400, "Enter a note or question of up to 20,000 characters.")
     if not ensure_new_words_table():
-        raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
-
-    note = payload.note.replace("\r\n", "\n").replace("\r", "\n")
-    if len(note) > 20_000:
-        raise HTTPException(status_code=400, detail="Note is too long")
+        raise HTTPException(503, "PostgreSQL is unavailable.")
+    if not openai_client:
+        raise HTTPException(503, "AI replies need an OpenAI API key.")
 
     with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE new_words
-                SET note = %s
-                WHERE id = %s
-                RETURNING id
-                """,
-                (note, word_id),
-            )
-            updated = cur.fetchone()
-        conn.commit()
+        row = conn.execute("""
+            SELECT word, sentence, ai_explanation, note_replies
+            FROM new_words WHERE id = %s
+        """, (word_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Flashcard not found.")
+    word, sentence, explanation, replies = row
+    messages = [{
+        "role": "user",
+        "content": (f"Flashcard: {word}\nSource sentence: {sentence}\n"
+                    f"Context meaning: {extract_context_meaning(explanation)}"),
+    }]
+    for turn in replies[-5:]:
+        messages.append({"role": "user", "content": turn["question"]})
+        messages.append({"role": "assistant", "content": turn["answer"]})
+    messages.append({"role": "user", "content": message})
+    try:
+        response = openai_client.responses.create(
+            model=TRANSLATION_MODEL,
+            instructions=(
+                "You are a vocabulary tutor. Reply to the learner's latest note or question, "
+                "using the flashcard as reference. If they try an example sentence, explain "
+                "whether the usage is natural and offer a correction if needed. If they share "
+                "a thought, engage with it and connect it to the word's meaning. Answer in the "
+                "learner's language in two to five short sentences of plain text."
+            ),
+            input=messages,
+        )
+    except OpenAIError as exc:
+        raise HTTPException(502, "AI could not reply. Please try again.") from exc
+    answer = (response.output_text or "").strip()
+    if not answer:
+        raise HTTPException(502, "AI returned an empty reply. Please try again.")
 
-    if not updated:
-        raise HTTPException(status_code=404, detail="Vocabulary entry not found")
-    return {"ok": True, "word_id": word_id, "note": note}
+    # Append to the conversation independently of the learner's autosaved note.
+    turn = {"question": message, "answer": answer}
+    with get_db_connection() as conn:
+        updated = conn.execute("""
+            UPDATE new_words SET note_replies = note_replies || %s::jsonb
+            WHERE id = %s AND jsonb_array_length(note_replies) = %s
+            RETURNING note_replies
+        """, (json.dumps([turn]), word_id, len(replies))).fetchone()
+        if not updated:
+            raise HTTPException(409, "This card changed. Reload to see the latest conversation.")
+    return {"replies": updated[0]}
 
 
 @app.get("/vocabulary/export", response_class=HTMLResponse)
