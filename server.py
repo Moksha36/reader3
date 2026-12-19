@@ -58,17 +58,30 @@ openai_client = OpenAI(api_key=OPENAI_API_KEY) if OpenAI and OPENAI_API_KEY else
 upload_jobs: dict[str, dict] = {}
 upload_jobs_lock = threading.Lock()
 
+DICTIONARY_INSTRUCTION = (
+    "Choose exactly one sense of the selected word or whole phrase that best fits the source sentence "
+    "and matches the Context meaning. Use the grammar and surrounding words to disambiguate it. "
+    "Preserve figurative, idiomatic, technical, or historical usage even when a literal or more common "
+    "sense exists. Give the part of speech as used here when applicable, followed by a concise, "
+    "standalone dictionary definition in plain English. Omit other senses, examples, etymology, "
+    "and references to the passage. "
+)
+
 VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Return HTML only. "
     "Do not return markdown. "
     "Do not use <center>. "
     "Do not wrap everything in one <p>. "
-    "Output exactly three blocks in this structure: "
+    "Output exactly four blocks in this structure: "
     '<div class="meaning-block">'
     '<div class="meaning-text">/.../</div>'
     "</div>"
     '<div class="meaning-block">'
     '<div class="meaning-title">Context meaning</div>'
+    '<div class="meaning-text">...</div>'
+    "</div>"
+    '<div class="meaning-block">'
+    '<div class="meaning-title">Dictionary meaning</div>'
     '<div class="meaning-text">...</div>'
     "</div>"
     '<div class="meaning-block">'
@@ -87,10 +100,12 @@ VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Use 2 to 4 concise sentences that explain the selected sense, its nuance, and why it fits the source sentence. "
     "Do not add unrelated general definitions. "
     "Keep the second block title exactly as 'Context meaning'. "
-    "For the third block, provide exactly three distinct, natural example sentences. "
+    "For the third block, use the title 'Dictionary meaning'. "
+    f"{DICTIONARY_INSTRUCTION}"
+    "For the fourth block, provide exactly three distinct, natural example sentences. "
     "Each example must use the selected word or phrase naturally in the same contextual sense. "
     "Make the examples different from the source sentence and from one another. "
-    "Keep the third block title exactly as 'Examples'. "
+    "Keep the fourth block title exactly as 'Examples'. "
     "Output valid HTML fragments only."
 )
 VOCABULARY_EXPORT_HEADER = ["word", "", "", "context meaning", "", "", "", "sentence"]
@@ -282,6 +297,18 @@ def extract_context_meaning(ai_explanation: str) -> str:
     return ""
 
 
+def extract_dictionary_meaning(ai_explanation: str) -> str:
+    soup = BeautifulSoup(ai_explanation or "", "html.parser")
+    for block in soup.select(".meaning-block"):
+        title = block.select_one(".meaning-title")
+        if not title or title.get_text(strip=True).casefold() not in {"dictionary meaning", "general meaning"}:
+            continue
+        # Older cards stored general definitions as list items.
+        parts = block.select("li") or block.select(".meaning-text")
+        return "\n".join(" ".join(part.stripped_strings) for part in parts).strip()
+    return ""
+
+
 def extract_pronunciation(ai_explanation: str) -> str:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
 
@@ -331,7 +358,7 @@ def extract_examples(ai_explanation: str) -> list[str]:
 def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
     blocks = soup.select(".meaning-block")
-    if len(blocks) != 3:
+    if len(blocks) != 4:
         return False
 
     titles = [
@@ -341,9 +368,10 @@ def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
         for block in blocks
     ]
     return (
-        titles == ["", "context meaning", "examples"]
+        titles == ["", "context meaning", "dictionary meaning", "examples"]
         and bool(extract_pronunciation(ai_explanation))
         and bool(extract_context_meaning(ai_explanation))
+        and bool(extract_dictionary_meaning(ai_explanation))
         and len(extract_examples(ai_explanation)) == 3
     )
 
@@ -1824,9 +1852,7 @@ def vocabulary_flashcards_view(
             "location_label": location_label(row_book, chapter_index),
             "word": word,
             "highlighted_sentence": highlight_word_in_sentence(sentence, word),
-            "pronunciation": extract_pronunciation(explanation),
-            "context_meaning": extract_context_meaning(explanation),
-            "examples": extract_examples(explanation),
+            **flashcard_back_fields(explanation),
             "memorized": memorized,
             "note": note,
             "book_title": books_index.get(row_book_id, {}).get("title", row_book_id),
@@ -1847,6 +1873,88 @@ def vocabulary_flashcards_view(
         "previous_batch_url": batch_url(batch - 1, open_last=True) if batch > 1 else None,
         "next_batch_url": batch_url(batch + 1) if batch < last_batch else None,
     })
+
+
+def flashcard_back_fields(explanation: str) -> dict:
+    return {
+        "pronunciation": extract_pronunciation(explanation),
+        "context_meaning": extract_context_meaning(explanation),
+        "dictionary_meaning": extract_dictionary_meaning(explanation),
+        "examples": extract_examples(explanation),
+    }
+
+
+@app.get("/api/vocabulary/{word_id}/back", response_class=HTMLResponse)
+def vocabulary_card_back(request: Request, word_id: int):
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable")
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT ai_explanation FROM new_words WHERE id = %s", (word_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Card not found.")
+    return templates.TemplateResponse(
+        request=request,
+        name="flashcard_back.html",
+        context={"entry": {"id": word_id, **flashcard_back_fields(row[0])}},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/vocabulary/{word_id}/dictionary")
+def add_dictionary_meaning(word_id: int):
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable")
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT word, sentence, ai_explanation FROM new_words WHERE id = %s", (word_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Card not found.")
+    word, sentence, explanation = row
+    existing = extract_dictionary_meaning(explanation)
+    if existing:
+        return {"dictionary_meaning": existing}
+    if not explanation:
+        raise HTTPException(409, "Wait for the initial explanation to finish.")
+    if not openai_client:
+        raise HTTPException(503, "AI definitions are unavailable.")
+    try:
+        response = openai_client.responses.create(
+            model=TRANSLATION_MODEL,
+            instructions=DICTIONARY_INSTRUCTION + "Return just the definition as plain text.",
+            input=(
+                f"Word or phrase: {word}\nSentence: {sentence}\n"
+                f"Context meaning: {extract_context_meaning(explanation)}"
+            ),
+        )
+    except OpenAIError as exc:
+        raise HTTPException(502, "Could not generate a definition.") from exc
+    meaning = " ".join((response.output_text or "").split())
+    if not meaning:
+        raise HTTPException(502, "No definition returned.")
+
+    soup = BeautifulSoup(explanation, "html.parser")
+    block = soup.new_tag("div", attrs={"class": "meaning-block"})
+    for name, value in [("meaning-title", "Dictionary meaning"), ("meaning-text", meaning)]:
+        child = soup.new_tag("div", attrs={"class": name})
+        child.string = value
+        block.append(child)
+    examples = next((t.find_parent(class_="meaning-block") for t in soup.select(".meaning-title")
+                     if t.get_text(strip=True).casefold() == "examples"), None)
+    if examples:
+        examples.insert_before(block)
+    else:
+        soup.append(block)
+    with get_db_connection() as conn:
+        updated = conn.execute(
+            "UPDATE new_words SET ai_explanation = %s WHERE id = %s AND ai_explanation = %s",
+            (str(soup), word_id, explanation),
+        )
+        if not updated.rowcount:
+            raise HTTPException(409, "Card changed. Reload the page.")
+    return {"dictionary_meaning": meaning}
 
 
 @app.post("/api/vocabulary/{word_id}/note")

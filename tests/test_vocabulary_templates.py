@@ -1,13 +1,14 @@
 import hashlib
 import re
 import unittest
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
 
 from bs4 import BeautifulSoup
 
 import server
-from tests.test_vocabulary_explanations import LEGACY_EXPLANATION
+from tests.test_vocabulary_explanations import DETAILED_EXPLANATION, LEGACY_EXPLANATION
 
 
 class FlashcardTemplateTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class FlashcardTemplateTests(unittest.TestCase):
         "Use this calculation as an example when solving the next problem.",
     ]
 
-    def render_flashcards(self, examples=None, **overrides) -> BeautifulSoup:
+    def render_flashcards(self, examples=None, dictionary_meaning="Noun. A typical case.", **overrides) -> BeautifulSoup:
         if examples is None:
             examples = self.EXAMPLES
         template = server.templates.env.get_template("flashcards.html")
@@ -39,6 +40,7 @@ class FlashcardTemplateTests(unittest.TestCase):
                 "ai_explanation": LEGACY_EXPLANATION,
                 "pronunciation": "/ɪɡˈzæmpəl/",
                 "context_meaning": "A representative case used to explain an idea.",
+                "dictionary_meaning": dictionary_meaning,
                 "examples": examples,
                 "memorized": False,
                 "note": "",
@@ -93,6 +95,20 @@ class FlashcardTemplateTests(unittest.TestCase):
         )
         self.assertNotIn("General meaning", page.get_text(" ", strip=True))
 
+    def test_dictionary_meaning_between_context_and_examples(self):
+        page = self.render_flashcards()
+        self.assertEqual([title.text for title in page.select(".card-back-content .meaning-title")],
+                         ["Context meaning", "Dictionary meaning", "Examples"])
+        self.assertEqual(page.select(".meaning-title + .meaning-text")[1].text, "Noun. A typical case.")
+        self.assertIsNone(page.select_one(".add-definition"))
+        old_card = self.render_flashcards(dictionary_meaning="")
+        self.assertEqual(old_card.select_one(".add-definition")["data-id"], "7")
+
+    def test_dictionary_lines_have_no_extra_blank_rows(self):
+        page = self.render_flashcards(dictionary_meaning=" First sense.\n\nSecond sense. ")
+        block = page.find(class_="meaning-title", string="Dictionary meaning").parent
+        self.assertEqual([line.text for line in block.select(".meaning-text")], ["First sense.", "Second sense."])
+
     def test_card_back_renders_exactly_three_generated_examples(self):
         page = self.render_flashcards()
         back = page.select_one(".card-back-content")
@@ -145,6 +161,22 @@ class FlashcardTemplateTests(unittest.TestCase):
 
 
 class ReaderTemplateTests(unittest.TestCase):
+    def test_tooltip_opens_the_saved_card_by_id(self):
+        page = self.render_reader()
+        self.assertEqual(page.select_one("#meaning-tooltip .open-card-back")["aria-controls"], "word-card")
+        self.assertIsNotNone(page.select_one("dialog#word-card"))
+        db = MagicMock()
+        conn = db.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = (DETAILED_EXPLANATION,)
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True):
+            response = server.vocabulary_card_back(SimpleNamespace(), 42)
+        self.assertEqual(conn.execute.call_args.args[1], (42,))
+        back = BeautifulSoup(response.body, "html.parser")
+        self.assertEqual([t.text for t in back.select(".meaning-title")],
+                         ["Context meaning", "Dictionary meaning", "Examples"])
+        self.assertEqual(len(back.select("li")), 3)
+        self.assertIn("/ɪɡˈzæmpəl/", back.text)
+
     def test_reader_script_url_changes_with_its_contents(self):
         script_path = Path(server.__file__).parent / "static" / "reader_interactions.js"
         version = hashlib.sha256(script_path.read_bytes()).hexdigest()

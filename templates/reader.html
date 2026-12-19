@@ -571,6 +571,7 @@
         }
 
         .meaning-tooltip.visible {
+            cursor: pointer;
             opacity: 1;
             transform: translateY(0);
             pointer-events: auto;
@@ -640,6 +641,49 @@
 
         .meaning-tooltip-text {
             color: rgba(250, 248, 244, 0.92);
+        }
+
+        .open-card-back {
+            margin-top: 0.7rem;
+            color: var(--accent);
+            background: transparent;
+            border: 0;
+            padding: 0;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .word-card {
+            width: min(720px, 94vw);
+            max-height: 84vh;
+            overflow: auto;
+            overscroll-behavior: contain;
+            padding: clamp(1rem, 4vw, 2rem);
+            border: 1px solid var(--panel-border);
+            border-radius: 22px;
+            background: #10100f;
+            color: var(--text);
+            font: 1rem/1.45 system-ui, sans-serif;
+            text-align: center;
+            overflow-wrap: anywhere;
+            box-shadow: var(--shadow);
+        }
+
+        .word-card::backdrop { background: rgba(0, 0, 0, 0.68); }
+        .word-card header { display: flex; align-items: center; justify-content: space-between; }
+        .word-card h2 { margin: 0.5rem 0; font-size: clamp(2rem, 5vw, 3rem); }
+        .word-card .word-heading { display: flex; align-items: center; justify-content: center; gap: 0.8rem; }
+        .word-card .meaning-block + .meaning-block { margin-top: 1.2rem; }
+        .word-card .meaning-title { font-size: 1.15rem; font-weight: 700; margin-bottom: 0.3rem; }
+        .word-card .meaning-list { margin: 0; padding: 0; list-style-position: inside; }
+        .word-card li + li { margin-top: 0.4rem; }
+        .word-card .add-definition {
+            background: transparent;
+            border: 1px solid var(--panel-border);
+            border-radius: 1rem;
+            color: var(--accent);
+            padding: 0.4rem 0.8rem;
+            cursor: pointer;
         }
 
         .status-bar {
@@ -904,7 +948,16 @@
             </div>
             <div class="meaning-tooltip-title">Context meaning</div>
             <div class="meaning-tooltip-text" id="meaning-tooltip-text"></div>
+            <button type="button" class="open-card-back" aria-haspopup="dialog" aria-controls="word-card">View flashcard →</button>
         </div>
+        <dialog class="word-card" id="word-card" aria-labelledby="word-card-title">
+            <header>
+                <span class="meaning-tooltip-title">Flashcard</span>
+                <form method="dialog"><button class="ai-note-icon-btn" autofocus>Close</button></form>
+            </header>
+            <div class="word-heading"><h2 id="word-card-title"></h2></div>
+            <div id="word-card-body" aria-live="polite"></div>
+        </dialog>
         <div class="ai-note-panel" id="ai-note-panel" role="dialog" aria-label="AI note" hidden>
             <div class="ai-note-header">
                 <span class="ai-note-label">Explanation</span>
@@ -948,6 +1001,7 @@
         </div>
     </div>
 
+    <script src="/static/flashcard_back.js"></script>
     <script src="/static/speech.js"></script>
     <script src="/static/reader_interactions.js?v={{ reader_interactions_version }}"></script>
     <script>
@@ -2443,6 +2497,51 @@
         closeSidebarButton.addEventListener("click", closeSidebar);
         sidebarScrim.addEventListener("click", closeSidebar);
         saveWordButton.addEventListener("click", saveSelectedWord);
+        const wordCard = document.getElementById("word-card");
+        const wordCardTitle = document.getElementById("word-card-title");
+        const wordCardBody = document.getElementById("word-card-body");
+        const cardPronounce = meaningTooltipPronounce.cloneNode(true);
+        cardPronounce.removeAttribute("id");
+        cardPronounce.addEventListener("click", () => window.Reader3Speech.speak(wordCardTitle.textContent));
+        wordCardTitle.after(cardPronounce);
+        meaningTooltip.addEventListener("click", async event => {
+            if (meaningTooltipPronounce.contains(event.target) || meaningTooltipDelete.contains(event.target)) return;
+            const target = activeMeaningTarget;
+            const entry = savedWordEntries.get(target?.dataset.key);
+            if (!entry?.id || deletingCardIds.has(entry.id)) return;
+            hideMeaningTooltip();
+            wordCardTitle.textContent = entry.word;
+            cardPronounce.disabled = !window.Reader3Speech.isSupported();
+            wordCardBody.textContent = "Loading flashcard…";
+            wordCard.showModal();
+            wordCard.scrollTop = 0;
+            const controller = new AbortController();
+            wordCard.addEventListener("close", () => controller.abort(), { once: true });
+            wordCard.addEventListener("click", event => {
+                if (event.target.closest("button, a, input, textarea, select")) return;
+                const rect = wordCard.getBoundingClientRect();
+                const outside = event.target === wordCard && (
+                    event.clientX < rect.left || event.clientX > rect.right ||
+                    event.clientY < rect.top || event.clientY > rect.bottom
+                );
+                wordCard.close();
+                if (outside || !target.isConnected) return;
+                const saved = savedWordEntries.get(target.dataset.key);
+                if (saved?.id !== entry.id) return;
+                showMeaningTooltip(target, saved);
+                meaningTooltip.querySelector(".open-card-back").focus({ preventScroll: true });
+            }, { signal: controller.signal });
+            try {
+                const response = await fetch(`/api/vocabulary/${entry.id}/back`, { signal: controller.signal });
+                if (!response.ok) throw new Error(response.status === 404
+                    ? "This flashcard has been deleted." : "Could not load this flashcard.");
+                const content = await response.text();
+                if (!controller.signal.aborted) wordCardBody.innerHTML = content;
+            } catch (error) {
+                if (!controller.signal.aborted) wordCardBody.textContent = error.message;
+            }
+        });
+
         meaningTooltipDelete.addEventListener("click", async () => {
             const key = activeMeaningTarget?.dataset.key;
             const entry = savedWordEntries.get(key);
@@ -2562,13 +2661,14 @@
             }
             event.preventDefault();
             handleSavedWordPointerEnter(target);
-            (meaningTooltipPronounce.disabled ? meaningTooltipDelete : meaningTooltipPronounce).focus();
+            meaningTooltip.querySelector(".open-card-back").focus();
         });
         window.addEventListener("scroll", hideMeaningTooltip, true);
         window.addEventListener("resize", hideMeaningTooltip);
         window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
         document.addEventListener("keydown", (event) => {
+            if (wordCard.open) return;
             const target = event.target;
             const isEditable = target instanceof HTMLElement && (
                 target.tagName === "INPUT" ||

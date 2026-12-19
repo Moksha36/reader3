@@ -2,6 +2,7 @@ import csv
 import io
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch, MagicMock
 
 import server
 
@@ -20,7 +21,7 @@ LEGACY_EXPLANATION = """
 </div>
 """
 
-DETAILED_EXPLANATION = """
+PREVIOUS_EXPLANATION = """
 <div class="meaning-block">
   <div class="meaning-text">/ɪɡˈzæmpəl/</div>
 </div>
@@ -38,6 +39,18 @@ DETAILED_EXPLANATION = """
   </ol>
 </div>
 """
+
+
+DICTIONARY_BLOCK = """
+<div class="meaning-block">
+  <div class="meaning-title">Dictionary meaning</div>
+  <div class="meaning-text">Noun. A thing typical of its kind.</div>
+</div>
+"""
+DETAILED_EXPLANATION = PREVIOUS_EXPLANATION.replace(
+    '<div class="meaning-block">\n  <div class="meaning-title">Examples',
+    DICTIONARY_BLOCK + '<div class="meaning-block">\n  <div class="meaning-title">Examples',
+)
 
 
 class FakeResponses:
@@ -70,7 +83,11 @@ class VocabularyExplanationTests(unittest.TestCase):
 
         system_prompt = fake_client.responses.request["input"][0]["content"]
         self.assertEqual(result, DETAILED_EXPLANATION.strip())
-        self.assertEqual(system_prompt.count('<div class="meaning-block">'), 3)
+        self.assertEqual(system_prompt.count('<div class="meaning-block">'), 4)
+        self.assertIn("Dictionary meaning", system_prompt)
+        self.assertIn(server.DICTIONARY_INSTRUCTION, system_prompt)
+        self.assertIn("exactly one sense", system_prompt)
+        self.assertIn("matches the Context meaning", system_prompt)
         self.assertIn("Context meaning", system_prompt)
         self.assertIn("Use 2 to 4 concise sentences", system_prompt)
         self.assertIn('<div class="meaning-title">Examples</div>', system_prompt)
@@ -84,6 +101,47 @@ class VocabularyExplanationTests(unittest.TestCase):
             server.extract_context_meaning(LEGACY_EXPLANATION),
             "A representative case used to explain an idea.",
         )
+
+    def test_definition_required_for_new_explanations_and_legacy_definitions_readable(self):
+        self.assertFalse(server.is_valid_vocabulary_explanation(PREVIOUS_EXPLANATION))
+        self.assertEqual(len(server.extract_examples(PREVIOUS_EXPLANATION)), 3)
+        empty = DETAILED_EXPLANATION.replace("Noun. A thing typical of its kind.", "")
+        self.assertFalse(server.is_valid_vocabulary_explanation(empty))
+        self.assertEqual(server.extract_dictionary_meaning(LEGACY_EXPLANATION), "A thing characteristic of its kind.")
+
+    def test_missing_definition_uses_saved_sense_for_ambiguous_word(self):
+        sentence = "She pulled the canoe onto the bank."
+        context = "Here bank refers to the land along the river."
+        explanation = f'<div class="meaning-block"><div class="meaning-title">Context meaning</div><div class="meaning-text">{context}</div></div>'
+        db = MagicMock()
+        db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (
+            "bank", sentence, explanation
+        )
+        client = FakeOpenAIClient("Noun. Land bordering a river.")
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True), \
+                patch.object(server, "openai_client", client):
+            server.add_dictionary_meaning(18)
+        request = client.responses.request
+        self.assertIn(server.DICTIONARY_INSTRUCTION, request["instructions"])
+        self.assertIn(sentence, request["input"])
+        self.assertIn(f"Context meaning: {context}", request["input"])
+
+    def test_add_definition_preserves_examples_and_reuses_saved_result(self):
+        db = MagicMock()
+        conn = db.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = ("example", "An example.", PREVIOUS_EXPLANATION)
+        client = FakeOpenAIClient("Noun. A typical instance.")
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True):
+            with patch.object(server, "openai_client", client):
+                result = server.add_dictionary_meaning(17)
+            saved, word_id, original = conn.execute.call_args.args[1]
+            self.assertEqual((word_id, original), (17, PREVIOUS_EXPLANATION))
+            self.assertTrue(server.is_valid_vocabulary_explanation(saved))
+            self.assertEqual(server.extract_examples(saved), server.extract_examples(original))
+            self.assertEqual(server.extract_context_meaning(saved), server.extract_context_meaning(original))
+            conn.execute.return_value.fetchone.return_value = ("example", "An example.", saved)
+            with patch.object(server, "openai_client", None):
+                self.assertEqual(server.add_dictionary_meaning(17), result)
 
     def test_examples_are_normalized_from_direct_list_items(self):
         self.assertEqual(
