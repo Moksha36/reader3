@@ -32,6 +32,18 @@ test("deleting a card preserves EPUB contents and clears only matching PDF overl
   assert.equal(removed, 2);
 });
 
+test("PDF selection tolerates vertical drift but allows intentional line changes at any zoom", () => {
+  for (const scale of [0.6, 1, 2]) {
+    const line = { top: 100 * scale, bottom: 124 * scale };
+    for (const direction of [-1, 1]) {
+      const drift = (112 + direction * 14) * scale;
+      const nextLine = (112 + direction * 25) * scale;
+      assert.equal(api.pdfDragLineY(line, drift), (line.top + line.bottom) / 2);
+      assert.equal(api.pdfDragLineY(line, nextLine), nextLine);
+    }
+  }
+});
+
 test("identifies a repeated PDF column gutter but ignores a full-width page", () => {
   const twoColumns = Array.from({ length: 12 }, (_, row) => [
     { left: 52, right: 448, top: 50 + row * 20, bottom: 64 + row * 20 },
@@ -96,6 +108,23 @@ test("a structural DOM boundary keeps a PDF line-start anchor valid", () => {
     }, [16])),
     { startOffset: 16, endOffset: 18 },
   );
+});
+
+test("a saved PDF phrase spanning lines keeps its original text-layer offsets", () => {
+  const source = "bumpy and bendy. " + " ".repeat(225) + "bumpyand bendy,";
+  const anchor = { start_offset: 242, end_offset: 256 };
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence(source, "bumpy\nand bendy", anchor, [247])),
+    { startOffset: 242, endOffset: 256 },
+  );
+});
+
+test("phrase search treats only actual line breaks as missing spaces", () => {
+  assert.deepEqual(
+    plain(api.resolveWordOccurrence("A bumpyandbendy path", "bumpy and bendy", null, [2, 7, 10, 15])),
+    { startOffset: 2, endOffset: 15 },
+  );
+  assert.equal(api.resolveWordOccurrence("A bumpyandbendy path", "bumpy and bendy", null), null);
 });
 
 test("legacy anchors with surrounding whitespace return trimmed word offsets", () => {
@@ -182,19 +211,18 @@ test("text node points convert back to stable raw offsets", () => {
   assert.equal(api.textOffsetForPoint([first, second], {}, 0), null);
 });
 
-test("pending word reservations prevent overlapping duplicate saves", () => {
-  const saved = new Set();
-  const pending = new Set();
-  const keyForWord = (word) => `page:${word.toLocaleLowerCase()}`;
-
-  assert.deepEqual(
-    plain(api.reserveUnsavedWords(["Echo"], keyForWord, saved, pending)),
-    [{ word: "Echo", key: "page:echo" }],
-  );
-  assert.deepEqual(
-    plain(api.reserveUnsavedWords(["Echo"], keyForWord, saved, pending)),
-    [],
-  );
+test("duplicate saves keep separate cards and restore the previous one on deletion", () => {
+  const entries = new api.SavedWordEntries();
+  entries.set("page:12", { id: 8, word: "echo" });
+  entries.set("page:12", { id: 5, word: "echo" });
+  entries.set("page:27", { id: 9, word: "echo" });
+  entries.set("page:12", { id: 5, word: "echo", meaning: "older" });
+  assert.equal(entries.get("page:12").id, 8);
+  entries.delete("page:12", 8);
+  assert.equal(entries.get("page:12").meaning, "older");
+  entries.delete("page:12", 5);
+  assert.equal(entries.get("page:12"), undefined);
+  assert.equal(entries.get("page:27").id, 9);
 });
 
 test("structured output without context does not expose examples as meaning", () => {

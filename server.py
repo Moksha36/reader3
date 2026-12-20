@@ -472,14 +472,7 @@ def translate_word_with_openai(word: str, sentence: str) -> str:
     return explanation if is_valid_vocabulary_explanation(explanation) else ""
 
 
-def populate_ai_explanation(
-    book_id: str,
-    chapter_index: int,
-    page_number: int,
-    normalized_word: str,
-    word: str,
-    sentence: str,
-) -> None:
+def populate_ai_explanation(word_id: int, word: str, sentence: str) -> None:
     explanation = translate_word_with_openai(word, sentence)
     if not explanation:
         return
@@ -491,13 +484,10 @@ def populate_ai_explanation(
                     """
                     UPDATE new_words
                     SET ai_explanation = %s
-                    WHERE book_id = %s
-                      AND chapter_index = %s
-                      AND page_number = %s
-                      AND normalized_word = %s
+                    WHERE id = %s
                       AND ai_explanation = ''
                     """,
-                    (explanation, book_id, chapter_index, page_number, normalized_word),
+                    (explanation, word_id),
                 )
             conn.commit()
     except psycopg.Error as exc:
@@ -530,8 +520,7 @@ def ensure_new_words_table() -> bool:
                         location_label TEXT NOT NULL DEFAULT '',
                         selection_anchor JSONB,
                         note TEXT NOT NULL DEFAULT '',
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        UNIQUE (book_id, chapter_index, page_number, normalized_word)
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     )
                     """
                 )
@@ -592,28 +581,15 @@ def ensure_new_words_table() -> bool:
                 )
                 cur.execute(
                     """
-                    DO $$
-                    BEGIN
-                        IF EXISTS (
-                            SELECT 1
-                            FROM pg_constraint
-                            WHERE conname = 'new_words_book_id_chapter_index_normalized_word_key'
-                        ) THEN
-                            ALTER TABLE new_words
-                            DROP CONSTRAINT new_words_book_id_chapter_index_normalized_word_key;
-                        END IF;
-
-                        IF NOT EXISTS (
-                            SELECT 1
-                            FROM pg_constraint
-                            WHERE conname = 'new_words_book_id_chapter_index_page_number_normalized_word_key'
-                        ) THEN
-                            ALTER TABLE new_words
-                            ADD CONSTRAINT new_words_book_id_chapter_index_page_number_normalized_word_key
-                            UNIQUE (book_id, chapter_index, page_number, normalized_word);
-                        END IF;
-                    END
-                    $$;
+                    ALTER TABLE new_words
+                    DROP CONSTRAINT IF EXISTS new_words_book_id_chapter_index_normalized_word_key,
+                    DROP CONSTRAINT IF EXISTS new_words_book_id_chapter_index_page_number_normalized_word_key
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS new_words_location_idx
+                    ON new_words (book_id, chapter_index, page_number)
                     """
                 )
             conn.commit()
@@ -1427,18 +1403,6 @@ async def create_new_word(payload: NewWordCreate, background_tasks: BackgroundTa
                     location_label, selection_anchor
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
-                ON CONFLICT (book_id, chapter_index, page_number, normalized_word)
-                DO UPDATE SET
-                    word = EXCLUDED.word,
-                    page_number = EXCLUDED.page_number,
-                    sentence = EXCLUDED.sentence,
-                    document_format = EXCLUDED.document_format,
-                    location_label = EXCLUDED.location_label,
-                    selection_anchor = COALESCE(EXCLUDED.selection_anchor, new_words.selection_anchor),
-                    ai_explanation = CASE
-                        WHEN EXCLUDED.ai_explanation <> '' THEN EXCLUDED.ai_explanation
-                        ELSE new_words.ai_explanation
-                    END
                 RETURNING id, word, page_number, times, sentence, ai_explanation, memorized, created_at
                 """,
                 (
@@ -1461,10 +1425,7 @@ async def create_new_word(payload: NewWordCreate, background_tasks: BackgroundTa
     if should_generate_ai_explanation and not row[5]:
         background_tasks.add_task(
             populate_ai_explanation,
-            safe_book_id,
-            payload.chapter_index,
-            payload.page_number,
-            normalized_word,
+            row[0],
             payload.word.strip(),
             sentence,
         )

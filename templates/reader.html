@@ -333,6 +333,8 @@
             position: absolute;
             inset: 0;
             z-index: 3;
+            /* Blend against the PDF canvas so highlights never lighten the ink. */
+            mix-blend-mode: darken;
             pointer-events: none;
         }
 
@@ -340,10 +342,9 @@
             position: absolute;
             box-sizing: border-box;
             padding: 0;
-            border-radius: 2px;
-            border: 1px solid rgba(179, 123, 0, 0.72);
-            background: rgba(255, 213, 0, 0.62);
-            box-shadow: 0 0 0 1px rgba(255, 238, 105, 0.22);
+            border-radius: 3px;
+            background: #c7eee9;
+            box-shadow: none;
             pointer-events: none;
         }
 
@@ -1028,9 +1029,7 @@
         const isPdf = {{ (book_format == "pdf") | tojson }};
         const currentVocabularyPage = isPdf ? currentPage : 1;
         const progressStorageKey = "reader3-progress:" + bookId;
-        const savedWords = new Set();
-        const pendingSavedWords = new Set();
-        const savedWordEntries = new Map();
+        const savedWordEntries = new window.Reader3ReaderInteractions.SavedWordEntries();
         const explanationFetches = new Map();
         let toastTimer = null;
         let activeMeaningTarget = null;
@@ -1133,8 +1132,8 @@
             return nodes;
         }
 
-        function savedWordKey(chapterIndex, pageNumber, word) {
-            return chapterIndex + ":" + pageNumber + ":" + normalizeWord(word);
+        function savedWordKey(chapterIndex, pageNumber, word, anchor) {
+            return JSON.stringify([chapterIndex, pageNumber, normalizeWord(word), anchor?.start_offset]);
         }
 
         function structuralBoundaryOffsets(scope, nodes = textNodesForOffsets(scope)) {
@@ -1252,15 +1251,16 @@
             }
             const gutter = window.Reader3ReaderInteractions.pdfColumnGutter(runs, origin.width);
             const firstRun = runs.find((run) => run.node === caret.startContainer);
-            if (gutter === null || !firstRun || (firstRun.left < gutter && firstRun.right > gutter)) {
-                return;
-            }
+            if (!firstRun) return;
 
-            const column = firstRun.right <= gutter
-                ? runs.filter((run) => run.right <= gutter)
-                : runs.filter((run) => run.left >= gutter);
+            let column = runs;
+            if (gutter !== null && firstRun.right <= gutter) {
+                column = runs.filter(run => run.right <= gutter);
+            } else if (gutter !== null && firstRun.left >= gutter) {
+                column = runs.filter(run => run.left >= gutter);
+            }
             pdfSelectionDrag = {
-                layer, column, node: caret.startContainer, offset: caret.startOffset,
+                layer, column, firstRun, node: caret.startContainer, offset: caret.startOffset,
                 startX: event.clientX, startY: event.clientY, moved: false,
             };
             window.getSelection()?.removeAllRanges();
@@ -1278,9 +1278,17 @@
             }
             drag.moved = true;
 
+            const otherLayer = event.target.closest?.(".textLayer");
+            if (otherLayer && otherLayer !== drag.layer) {
+                const caret = pdfCaretRangeAtPoint(event.clientX, event.clientY);
+                if (caret && otherLayer.contains(caret.startContainer)) {
+                    window.getSelection()?.setBaseAndExtent(drag.node, drag.offset, caret.startContainer, caret.startOffset);
+                }
+                return;
+            }
             const origin = drag.layer.getBoundingClientRect();
             const x = event.clientX - origin.left;
-            const y = event.clientY - origin.top;
+            const y = window.Reader3ReaderInteractions.pdfDragLineY(drag.firstRun, event.clientY - origin.top);
             let nearest = null;
             let bestDistance = Infinity;
             for (const run of drag.column) {
@@ -1393,10 +1401,9 @@
             if (!layer) {
                 return;
             }
-            const key = savedWordKey(chapterIndex, pageNumber, entry.word);
+            const key = savedWordKey(chapterIndex, pageNumber, entry.word, entry.selection_anchor);
             const highlightLayer = host.querySelector(".pdf-highlight-layer");
             if (hasHighlightedKey(highlightLayer, key)) {
-                savedWords.add(key);
                 return;
             }
             const anchor = entry.selection_anchor || null;
@@ -1411,7 +1418,6 @@
 
             if (occurrence) {
                 drawPdfHighlight(host, rangeFromOffsets(layer, occurrence.startOffset, occurrence.endOffset), entry, key);
-                savedWords.add(key);
             }
         }
 
@@ -1429,8 +1435,7 @@
             // A chapter request started before deletion can still return the removed card.
             if (deletedCardIds.has(entry.id)) return null;
             const pageNumber = entry.page_number ?? currentVocabularyPage;
-            const key = savedWordKey(chapterIndex, pageNumber, entry.word);
-            savedWords.add(key);
+            const key = savedWordKey(chapterIndex, pageNumber, entry.word, entry.selection_anchor);
 
             const contextMeaning = extractContextMeaning(entry.ai_explanation || "");
             savedWordEntries.set(key, {
@@ -1460,9 +1465,8 @@
 
         function highlightWord(word, scope = bookContent, chapterIndex = currentChapterIndex, pageNumber = currentVocabularyPage, anchor = null, textIndex = null) {
             const normalized = normalizeWord(word);
-            const key = savedWordKey(chapterIndex, pageNumber, normalized);
+            const key = savedWordKey(chapterIndex, pageNumber, normalized, anchor);
             if (hasHighlightedKey(scope, key)) {
-                savedWords.add(key);
                 return;
             }
             const index = textIndex ?? indexHighlightText(scope);
@@ -1488,8 +1492,6 @@
             window.Reader3ReaderInteractions.makeSavedWordInteractive(mark, word);
             mark.appendChild(range.extractContents());
             range.insertNode(mark);
-
-            savedWords.add(key);
         }
 
         function positionMeaningTooltip(target) {
@@ -1699,24 +1701,10 @@
                 return;
             }
 
-            const wordsToSave = window.Reader3ReaderInteractions.reserveUnsavedWords(
-                payload.words,
-                (word) => savedWordKey(payload.chapterIndex, payload.pageNumber, word),
-                savedWords,
-                pendingSavedWords
-            );
-
-            if (wordsToSave.length === 0) {
-                const itemType = payload.isPhrase ? "phrase" : "word";
-                showToast(`Selected ${itemType} is already saved.`);
-                return;
-            }
-
             let savedCount = 0;
             let aiPendingCount = 0;
 
-            for (const reservation of wordsToSave) {
-                const { word, key } = reservation;
+            for (const word of payload.words) {
                 try {
                     const response = await fetch("/api/new-words", {
                         method: "POST",
@@ -1760,8 +1748,6 @@
                     }
                 } catch (error) {
                     console.error(`Failed to save word "${word}":`, error);
-                } finally {
-                    pendingSavedWords.delete(key);
                 }
             }
 
@@ -2553,11 +2539,13 @@
                 const response = await fetch(`/api/vocabulary/${entry.id}`, { method: "DELETE" });
                 if (!response.ok) throw new Error("Delete failed");
                 deletedCardIds.add(entry.id);
-                if (savedWordEntries.get(key)?.id !== entry.id) return;
                 if (activeMeaningTarget?.dataset.key === key) hideMeaningTooltip();
-                savedWords.delete(key);
-                savedWordEntries.delete(key);
-                window.Reader3ReaderInteractions.removeSavedWordHighlights(bookContent, key);
+                savedWordEntries.delete(key, entry.id);
+                if (savedWordEntries.get(key)) {
+                    refreshHighlightedWordMetadata();
+                } else {
+                    window.Reader3ReaderInteractions.removeSavedWordHighlights(bookContent, key);
+                }
                 showToast("Flashcard deleted.");
             } catch {
                 showToast("Could not delete the flashcard. Please try again.", true);
@@ -2709,7 +2697,7 @@
             if (event.key.toLowerCase() === "e" && !event.repeat) {
                 event.preventDefault();
                 openAiNoteComposer();
-            } else if (event.key.toLowerCase() === "n") {
+            } else if (event.key.toLowerCase() === "n" && !event.repeat) {
                 event.preventDefault();
                 saveSelectedWord();
             }
