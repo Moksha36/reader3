@@ -12,13 +12,39 @@ from tests.test_vocabulary_explanations import DETAILED_EXPLANATION, LEGACY_EXPL
 
 
 class FlashcardTemplateTests(unittest.TestCase):
+    def test_search_converts_one_based_numbers_to_batch_positions(self):
+        db = MagicMock()
+        db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (81,)
+        with patch.object(server, "ensure_new_words_table", return_value=True), patch.object(server, "get_db_connection", db):
+            self.assertEqual(server.locate_flashcard("40"), {"batch": 1, "index": 39})
+            self.assertEqual(server.locate_flashcard("41"), {"batch": 2, "index": 0})
+            for number in ("0", "82"):
+                with self.assertRaises(server.HTTPException) as error:
+                    server.locate_flashcard(number)
+                self.assertEqual(error.exception.status_code, 400)
+
+    def test_word_search_normalizes_phrase_and_keeps_book_and_order(self):
+        db = MagicMock()
+        query = db.return_value.__enter__.return_value.execute
+        query.return_value.fetchone.side_effect = [(43,), (None,)]
+        with patch.object(server, "ensure_new_words_table", return_value=True), patch.object(server, "get_db_connection", db):
+            match = server.locate_flashcard("  Wind   UP ", "sample_data", reverse=True)
+            self.assertEqual(match, {"batch": 2, "index": 2})
+            sql, params = query.call_args.args
+            self.assertEqual(params, ("sample_data", "wind up"))
+            self.assertIn(server.flashcard_order(True), sql)
+            with self.assertRaises(server.HTTPException) as error:
+                server.locate_flashcard("missing")
+            self.assertEqual(error.exception.status_code, 404)
+
     EXAMPLES = [
         "This diagram is a clear example of symmetry.",
         "Her response provides an example of calm leadership.",
         "Use this calculation as an example when solving the next problem.",
     ]
 
-    def render_flashcards(self, examples=None, dictionary_meaning="Noun. A typical case.", **overrides) -> BeautifulSoup:
+    def render_flashcards(self, examples=None, dictionary_meaning="Noun. A typical case.",
+                          visual_association="", association_why="", **overrides) -> BeautifulSoup:
         if examples is None:
             examples = self.EXAMPLES
         template = server.templates.env.get_template("flashcards.html")
@@ -42,6 +68,8 @@ class FlashcardTemplateTests(unittest.TestCase):
                 "context_meaning": "A representative case used to explain an idea.",
                 "dictionary_meaning": dictionary_meaning,
                 "examples": examples,
+                "visual_association": visual_association,
+                "association_why": association_why,
                 "memorized": False,
                 "note": "",
                 "created_at": None,
@@ -52,6 +80,7 @@ class FlashcardTemplateTests(unittest.TestCase):
             total_count=1,
             notes_by_id={"7": ""},
             batch_offset=0,
+            current_batch=1,
             active_index=0,
             previous_batch_url=None,
             next_batch_url=None,
@@ -106,11 +135,26 @@ class FlashcardTemplateTests(unittest.TestCase):
     def test_dictionary_meaning_between_context_and_examples(self):
         page = self.render_flashcards()
         self.assertEqual([title.text for title in page.select(".card-back-content .meaning-title")],
-                         ["Context meaning", "Dictionary meaning", "Examples"])
+                         ["Context meaning", "Dictionary meaning", "Examples", "🐙 Visual association"])
         self.assertEqual(page.select(".meaning-title + .meaning-text")[1].text, "Noun. A typical case.")
         self.assertIsNone(page.select_one(".add-definition"))
         old_card = self.render_flashcards(dictionary_meaning="")
         self.assertEqual(old_card.select_one(".add-definition")["data-id"], "7")
+        self.assertEqual(old_card.select_one(".add-association")["data-id"], "7")
+
+    def test_visual_association_follows_examples_and_is_plain_text(self):
+        scene = "You shake someone’s hand. Their palm feels cold and sweaty."
+        old = self.render_flashcards(visual_association=scene)
+        self.assertEqual(old.select_one(".add-association").text, "Explain this association")
+        self.assertTrue(old.select_one(".association-why").has_attr("hidden"))
+        why = "The cold, damp palm is what feels clammy."
+        page = self.render_flashcards(visual_association=scene, association_why=why)
+        block = page.select_one(".card-back-content .meaning-block:last-child")
+        self.assertEqual(block.select_one(".meaning-title").text, "🐙 Visual association")
+        self.assertEqual(block.select_one(".meaning-text").text, scene)
+        self.assertIn(why, block.select_one(".association-why").text)
+        self.assertNotIn("hidden", block.select_one(".association-why").attrs)
+        self.assertIsNone(page.select_one(".add-association"))
 
     def test_dictionary_lines_have_no_extra_blank_rows(self):
         page = self.render_flashcards(dictionary_meaning=" First sense.\n\nSecond sense. ")
@@ -140,13 +184,29 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertIn("/ɪɡˈzæmpəl/", back_text)
         self.assertIn("A representative case used to explain an idea.", back_text)
 
-    def test_card_back_provides_scrolling_for_long_generated_examples(self):
+    def test_card_back_grows_with_long_examples_and_keeps_controls_before_notes(self):
         page = self.render_flashcards(examples=["A long example sentence. " * 20] * 3)
         stylesheet = page.find("style").get_text(" ", strip=True)
         card_back_rule = re.search(r"\.card-back\s*\{([^}]*)\}", stylesheet)
 
         self.assertIsNotNone(card_back_rule)
-        self.assertRegex(card_back_rule.group(1), r"overflow-y\s*:\s*auto")
+        self.assertNotRegex(card_back_rule.group(1), r"overflow(-y)?\s*:|\b(max-)?height\s*:")
+        self.assertRegex(stylesheet, r"\.card-face\s*\{[^}]*grid-area:\s*1 / 1")
+        self.assertEqual([child["class"][0] for child in page.select(".study-panel > *")],
+                         ["reviewer", "study-dock", "note-panel"])
+
+    def test_direction_button_preserves_book_and_restarts_deck(self):
+        for reverse in (False, True):
+            page = self.render_flashcards(reverse=reverse)
+            form = page.select_one("#directionForm")
+            self.assertEqual(form.find_previous_sibling()["id"], "memorizedForm")
+            self.assertEqual(form.find_next_sibling()["id"], "deleteForm")
+            fields = {field["name"]: field["value"] for field in form.select("input")}
+            expected = {"book_id": "sample_data"}
+            if not reverse:
+                expected["reverse"] = "true"
+                self.assertEqual(form.button.get_text(strip=True), "Going from the backward")
+            self.assertEqual(fields, expected)
 
     def test_delete_submits_immediately_without_confirmation(self):
         page = self.render_flashcards()
@@ -181,7 +241,9 @@ class ReaderTemplateTests(unittest.TestCase):
         self.assertEqual(conn.execute.call_args.args[1], (42,))
         back = BeautifulSoup(response.body, "html.parser")
         self.assertEqual([t.text for t in back.select(".meaning-title")],
-                         ["Context meaning", "Dictionary meaning", "Examples"])
+                         ["Context meaning", "Dictionary meaning", "Examples", "🐙 Visual association"])
+        self.assertIn(server.extract_visual_association(DETAILED_EXPLANATION), back.text)
+        self.assertEqual(back.select_one(".association-why span").text, server.extract_association_why(DETAILED_EXPLANATION))
         self.assertEqual(len(back.select("li")), 3)
         self.assertIn("/ɪɡˈzæmpəl/", back.text)
 
@@ -190,6 +252,13 @@ class ReaderTemplateTests(unittest.TestCase):
         version = hashlib.sha256(script_path.read_bytes()).hexdigest()
         scripts = [script.get("src") for script in self.render_reader().select("script[src]")]
         self.assertIn(f"/static/reader_interactions.js?v={version}", scripts)
+
+    def test_both_card_views_request_the_current_generation_script(self):
+        script_path = Path(server.__file__).parent / "static" / "flashcard_back.js"
+        version = hashlib.sha256(script_path.read_bytes()).hexdigest()
+        for page in (self.render_reader(), FlashcardTemplateTests().render_flashcards()):
+            scripts = [script["src"] for script in page.select('script[src^="/static/flashcard_back.js"]')]
+            self.assertEqual(scripts, [f"/static/flashcard_back.js?v={version}"])
 
     def render_reader(self) -> BeautifulSoup:
         template = server.templates.env.get_template("reader.html")

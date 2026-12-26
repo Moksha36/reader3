@@ -1,5 +1,5 @@
 <div class="card-back-content">
-    {% if entry.pronunciation or entry.context_meaning or entry.dictionary_meaning or entry.examples %}
+    {% if entry.pronunciation or entry.context_meaning or entry.dictionary_meaning or entry.examples or entry.visual_association %}
         {% if entry.pronunciation %}
             <div class="meaning-block">
                 <div class="meaning-text">{{ entry.pronunciation }}</div>
@@ -34,6 +34,19 @@
                 </ol>
             </div>
         {% endif %}
+        <div class="meaning-block visual-association" aria-live="polite">
+            <div class="meaning-title"><span aria-hidden="true">🐙</span> Visual association</div>
+            <div class="meaning-text association-scene">{{ entry.visual_association }}</div>
+            <div class="meaning-text association-why"{% if not entry.association_why %} hidden{% endif %}>
+                <strong>Why it fits</strong> — <span>{{ entry.association_why }}</span>
+            </div>
+            {% if not entry.association_why %}
+                <div class="association-action">
+                    <button type="button" class="action-btn add-association"
+                        data-id="{{ entry.id }}">{{ "Explain this association" if entry.visual_association else "Generate visual association" }}</button>
+                </div>
+            {% endif %}
+        </div>
     {% else %}
         <div class="meaning-block">
             <div class="meaning-title">Context meaning</div>

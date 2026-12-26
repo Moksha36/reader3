@@ -32,7 +32,7 @@
         }
 
         body {
-            padding: clamp(1rem, 3vw, 2rem);
+            padding: 0.75rem;
         }
 
         button,
@@ -44,7 +44,7 @@
 
         .shell {
             position: relative;
-            min-height: calc(100vh - 2rem);
+            min-height: calc(100svh - 1.5rem);
             border: 1px solid var(--panel-border);
             border-radius: 32px;
             background:
@@ -66,16 +66,39 @@
 
         .inner {
             position: relative;
-            padding: clamp(1.25rem, 4vw, 3rem);
+            padding: 1rem clamp(0.75rem, 2vw, 2rem);
         }
 
         .topbar {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: flex-end;
             gap: 1rem;
-            margin-bottom: 2rem;
+            margin-bottom: 1rem;
         }
+
+        .card-search {
+            margin-right: auto;
+            width: min(100%, 350px);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .card-search input {
+            flex: 1;
+            min-width: 0;
+            padding: 0.75rem 1rem;
+            border-radius: 999px;
+            border: 1px solid var(--panel-border);
+            background: var(--panel);
+            color: var(--text);
+            font: 0.92rem system-ui, sans-serif;
+        }
+
+        .card-search input::placeholder { color: var(--muted); }
+        .card-search input:focus { outline: 2px solid var(--accent); }
 
         .nav {
             display: flex;
@@ -139,7 +162,6 @@
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
 
-        .study-panel,
         .empty {
             position: relative;
             border: 1px solid var(--panel-border);
@@ -159,28 +181,38 @@
         }
 
         .study-panel {
-            min-height: calc(100vh - 12rem);
-            display: flex;
-            flex-direction: column;
+            display: grid;
+            grid-template-columns: minmax(0, 68rem);
+            grid-template-areas: "card" "controls" "notes";
             justify-content: center;
-            gap: 1.5rem;
+            gap: 1rem;
+        }
+
+        .reviewer {
+            grid-area: card;
+            display: grid;
+            align-items: center;
+            min-height: calc(100svh - 11.25rem);
         }
 
         .study-dock {
+            grid-area: controls;
             display: flex;
-            flex-direction: column;
             align-items: center;
-            justify-content: space-between;
-            gap: 1rem;
-            max-width: 780px;
-            margin: 0 auto;
-            width: 100%;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 0.75rem 1.25rem;
         }
 
         .study-copy {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.3rem 1rem;
+            font-size: 0.88rem;
             color: var(--muted);
-            line-height: 1.6;
             text-align: center;
+            overflow-wrap: anywhere;
         }
 
         .study-stage {
@@ -208,19 +240,11 @@
             transition: width 0.25s ease;
         }
 
-        .reviewer {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 1.25rem;
-            min-height: 0;
-        }
-
         .flashcard {
             position: relative;
-            flex: 0 1 760px;
-            width: min(100%, 760px);
-            min-height: 520px;
+            width: 100%;
+            min-width: 0;
+            overflow-wrap: anywhere;
             padding: 0;
             border: 1px solid var(--panel-border);
             border-radius: 30px;
@@ -231,10 +255,10 @@
         }
 
         .note-panel {
-            flex: 0 0 320px;
-            width: 320px;
-            min-height: 520px;
-            align-self: stretch;
+            grid-area: notes;
+            width: 100%;
+            min-width: 0;
+            scroll-margin-top: 1rem;
             display: flex;
             flex-direction: column;
             padding: 1.25rem;
@@ -347,10 +371,9 @@
         }
 
         .flashcard-inner {
-            position: relative;
-            width: 100%;
-            height: 100%;
-            min-height: 520px;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            min-height: clamp(24rem, 58svh, 32.5rem);
             transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
             transform-style: preserve-3d;
         }
@@ -360,18 +383,23 @@
         }
 
         .card-face {
-            position: absolute;
-            inset: 0;
+            grid-area: 1 / 1;
             display: flex;
             flex-direction: column;
             border-radius: 30px;
             border: 1px solid rgba(255, 255, 255, 0.04);
-            overflow: hidden;
             backface-visibility: hidden;
             box-shadow: var(--shadow);
         }
 
+        /* Only the visible face determines the height, including newly generated text. */
+        .card-face[inert] {
+            contain: size;
+            overflow: clip;
+        }
+
         .card-front {
+            overflow: clip;
             background:
                 linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 26%),
                 rgba(10, 10, 10, 0.96);
@@ -379,7 +407,7 @@
 
         .card-front-top,
         .card-front-bottom {
-            flex: 1 1 50%;
+            flex: 1 0 auto;
             display: flex;
             flex-direction: column;
             justify-content: center;
@@ -481,42 +509,39 @@
         }
 
         .card-back {
-            display: flex;
             align-items: center;
-            justify-content: flex-start;
-            overflow-y: auto;
-            overscroll-behavior: contain;
-            padding: 1.4rem 1.6rem;
+            justify-content: center;
+            padding: 1.25rem clamp(1rem, 3vw, 2.5rem);
             background:
                 radial-gradient(circle at top, rgba(242, 228, 188, 0.1), transparent 38%),
                 rgba(10, 10, 10, 0.97);
             transform: rotateY(180deg);
         }
 
+        .card-back:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
         .card-back-inner {
             width: 100%;
-            max-width: 1100px;
-            min-height: 100%;
+            max-width: 62rem;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: flex-start;
             text-align: center;
-            gap: 0.7rem;
+            gap: 0.55rem;
         }
 
         .card-back-word {
             margin: 0;
-            font-size: clamp(2rem, 3.8vw, 3.4rem);
+            font-size: clamp(2rem, 3.4vw, 3rem);
             line-height: 1.02;
             letter-spacing: -0.04em;
             color: #fffdf8;
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             font-weight: 800;
-        }
-
-        .card-back-inner > .word-with-pronunciation {
-            margin-bottom: 0.8rem;
         }
 
         .card-back-content {
@@ -530,7 +555,7 @@
 
         .card-back-content .meaning-block {
             width: 100%;
-            margin: 0.35rem 0 0.75rem 0;
+            margin-bottom: 0.85rem;
         }
 
         .card-back-content .meaning-title,
@@ -558,6 +583,9 @@
             font-size: clamp(0.88rem, 1.3vw, 1.08rem);
             white-space: normal;
         }
+
+        .card-back-content .association-why,
+        .card-back-content .association-action { margin-top: 0.6rem; }
 
         .card-back-content .meaning-list,
         .card-back-content ol,
@@ -636,58 +664,50 @@
             line-height: 1.7;
         }
 
-        @media (max-width: 1120px) {
-            .reviewer {
-                flex-direction: column;
+        .review-controls, .shortcut-row {
+            width: 100%;
+        }
+
+        /* Equal side columns keep the card centered independently of the notes. */
+        @media (min-width: 94rem) {
+            .study-panel {
+                grid-template-columns: 1fr minmax(0, min(68rem, 58vw)) 1fr;
+                grid-template-areas:
+                    ". card notes"
+                    ". controls .";
             }
 
             .note-panel {
-                flex-basis: auto;
-                width: min(100%, 760px);
-                min-height: 300px;
+                max-width: 21rem;
+                align-self: center;
+                min-height: 32.5rem;
             }
 
-            .note-textarea {
-                min-height: 180px;
-            }
+            .notes-link { display: none; }
+        }
+
+        @media (max-height: 768px) {
+            .card-back { padding-block: 0.85rem; }
+            .card-back-content .meaning-block { margin-bottom: 0.65rem; }
         }
 
         @media (max-width: 720px) {
-            body {
-                padding: 0.8rem;
-            }
+            body { padding: 0; }
 
             .shell {
-                min-height: calc(100vh - 1.6rem);
-                border-radius: 24px;
+                min-height: 100svh;
+                border: 0;
+                border-radius: 0;
             }
 
-            .inner {
-                padding: 1.1rem;
+            .topbar, .nav {
+                justify-content: center;
+                gap: 0.5rem;
             }
 
-            .topbar,
-            .study-dock {
-                align-items: stretch;
-                flex-direction: column;
-            }
-
-            .nav {
-                width: 100%;
-            }
-
-            .progress {
-                width: 100%;
-            }
-
-            .study-copy {
-                text-align: left;
-            }
-
-            .flashcard,
-            .flashcard-inner {
-                min-height: 440px;
-            }
+            .card-search { margin: 0; }
+            .pill { padding: 0.55rem 0.7rem; }
+            .reviewer { min-height: 0; }
 
             .card-front-top,
             .card-front-bottom,
@@ -713,7 +733,7 @@
             }
         }
     </style>
-    <script src="/static/flashcard_back.js"></script>
+    <script src="/static/flashcard_back.js?v={{ flashcard_back_version }}"></script>
     <script src="/static/speech.js"></script>
     <script src="/static/flashcard_interactions.js"></script>
 </head>
@@ -721,7 +741,15 @@
     <main class="shell">
         <div class="inner">
             <div class="topbar">
+                {% if flashcards %}
+                    <form class="card-search" role="search" id="cardSearch">
+                        <input type="search" id="cardQuery" required placeholder="Card number, word, or phrase"
+                            aria-label="Find a card by number, exact word, or phrase" autocomplete="off">
+                        <button class="action-btn is-accent" type="submit">Go</button>
+                    </form>
+                {% endif %}
                 <div class="nav">
+                    {% if flashcards %}<a href="#noteTextarea" class="pill notes-link">Notes &amp; thoughts</a>{% endif %}
                     <a href="/" class="pill">Library</a>
                     {% if book_id %}
                         <a href="/read/{{ book_id }}" class="pill">Back To Reader</a>
@@ -799,51 +827,9 @@
                                 </div>
                             </div>
                         {% endfor %}
-
-                        <aside class="note-panel" aria-labelledby="notePanelTitle">
-                            <div class="note-panel-header">
-                                <h2 class="note-panel-title" id="notePanelTitle">Notes &amp; thoughts</h2>
-                                <p class="note-panel-word" id="notePanelWord"></p>
-                            </div>
-                            <details id="previousNote" hidden>
-                                <summary>Previous note</summary>
-                                <p></p>
-                            </details>
-                            <textarea
-                                class="note-textarea"
-                                id="noteTextarea"
-                                maxlength="20000"
-                                placeholder="Write a thought, ask a question, or try using the word in a sentence…"
-                                aria-label="Notes for the active flashcard"
-                            ></textarea>
-                            <div class="note-panel-footer">
-                                <p class="note-hint">Enter to ask AI<br>Shift+Enter for a new line</p>
-                                <button type="button" class="action-btn is-accent" id="askNote">Ask AI</button>
-                            </div>
-                            <div id="replyStatus" class="note-status" role="status"></div>
-                            <div class="note-chat" id="noteChat" hidden>
-                                <div id="noteThread" class="note-thread" aria-live="polite" tabindex="0" aria-label="AI conversation"></div>
-                                <div class="reply-composer">
-                                    <textarea id="followUp" class="note-textarea reply-input" rows="1" maxlength="20000"
-                                        placeholder="Ask a follow-up…" aria-label="Follow-up question"></textarea>
-                                    <button type="button" class="action-btn" id="sendFollowUp">Send</button>
-                                </div>
-                            </div>
-                        </aside>
                     </div>
 
                     <div class="study-dock">
-                        <div class="study-copy">
-                            <div id="studyCounter">Card {{ batch_offset + active_index + 1 }} of {{ total_count }}</div>
-                            <div id="studyStatus">Front side</div>
-                            <div class="hero-copy">{% if book_title %}{{ book_title }}{% else %}Vocabulary Flashcards{% endif %}</div>
-                        </div>
-                        <div class="study-stage">
-                            <div class="progress" aria-hidden="true">
-                                <div class="progress-bar" id="progressBar"></div>
-                            </div>
-                            <span class="status-pill" id="memorizedBadge">Reviewing</span>
-                        </div>
                         <div class="review-controls">
                             <button type="button" class="nav-btn" id="prevCard">Previous</button>
                             <button type="button" class="nav-btn" id="flipCard">Flip</button>
@@ -863,6 +849,14 @@
                                 <button type="submit" class="action-btn is-accent">Remembered</button>
                             </form>
 
+                            <form method="get" action="/vocabulary/flashcards" id="directionForm">
+                                {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
+                                {% if not reverse %}<input type="hidden" name="reverse" value="true">{% endif %}
+                                <button type="submit" class="action-btn" id="changeDirection">
+                                    {{ "Start from the beginning" if reverse else "Going from the backward" }}
+                                </button>
+                            </form>
+
                             <form method="post" action="/vocabulary/delete" id="deleteForm">
                                 <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[active_index].id }}">
                                 <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
@@ -870,6 +864,17 @@
                             </form>
                         </div>
 
+                        <div class="study-copy">
+                            <div id="studyCounter">Card {{ batch_offset + active_index + 1 }} of {{ total_count }}</div>
+                            <div id="studyStatus">Front side</div>
+                            <div class="hero-copy">{% if book_title %}{{ book_title }}{% else %}Vocabulary Flashcards{% endif %}</div>
+                        </div>
+                        <div class="study-stage">
+                            <div class="progress" aria-hidden="true">
+                                <div class="progress-bar" id="progressBar"></div>
+                            </div>
+                            <span class="status-pill" id="memorizedBadge">Reviewing</span>
+                        </div>
                         <div class="shortcut-row">
                             <span class="shortcut"><kbd>Space</kbd> or <kbd>Enter</kbd> flip card</span>
                             <span class="shortcut"><kbd>←</kbd> previous</span>
@@ -878,6 +883,37 @@
                             <span class="shortcut"><kbd>R</kbd> remembered</span>
                         </div>
                     </div>
+
+                    <aside class="note-panel" aria-labelledby="notePanelTitle">
+                        <div class="note-panel-header">
+                            <h2 class="note-panel-title" id="notePanelTitle">Notes &amp; thoughts</h2>
+                            <p class="note-panel-word" id="notePanelWord"></p>
+                        </div>
+                        <details id="previousNote" hidden>
+                            <summary>Previous note</summary>
+                            <p></p>
+                        </details>
+                        <textarea
+                            class="note-textarea"
+                            id="noteTextarea"
+                            maxlength="20000"
+                            placeholder="Write a thought, ask a question, or try using the word in a sentence…"
+                            aria-label="Notes for the active flashcard"
+                        ></textarea>
+                        <div class="note-panel-footer">
+                            <p class="note-hint">Enter to ask AI<br>Shift+Enter for a new line</p>
+                            <button type="button" class="action-btn is-accent" id="askNote">Ask AI</button>
+                        </div>
+                        <div id="replyStatus" class="note-status" role="status"></div>
+                        <div class="note-chat" id="noteChat" hidden>
+                            <div id="noteThread" class="note-thread" aria-live="polite" tabindex="0" aria-label="AI conversation"></div>
+                            <div class="reply-composer">
+                                <textarea id="followUp" class="note-textarea reply-input" rows="1" maxlength="20000"
+                                    placeholder="Ask a follow-up…" aria-label="Follow-up question"></textarea>
+                                <button type="button" class="action-btn" id="sendFollowUp">Send</button>
+                            </div>
+                        </div>
+                    </aside>
                 </section>
             {% endif %}
         </div>
@@ -920,8 +956,55 @@
             const nextBatch = {{ next_batch_url | tojson }};
 
             let currentIndex = {{ active_index | tojson }};
+            const cardQuery = document.getElementById("cardQuery");
+            cardQuery.addEventListener("input", () => cardQuery.setCustomValidity(""));
+            document.getElementById("cardSearch").addEventListener("submit", async event => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const button = form.querySelector("button");
+                if (button.disabled) return;
+                const query = cardQuery.value.trim();
+                const params = new URLSearchParams(window.location.search);
+                params.delete("last");
+                const lookup = new URLSearchParams({ query });
+                for (const key of ["book_id", "reverse"]) {
+                    if (params.has(key)) lookup.set(key, params.get(key));
+                }
+                button.disabled = true;
+                try {
+                    const response = await fetch("/api/vocabulary/locate?" + lookup);
+                    const result = await response.json();
+                    if (cardQuery.value.trim() !== query) return;
+                    if (!response.ok) throw new Error(result.detail || "Search failed.");
+                    params.set("batch", result.batch);
+                    params.set("index", result.index);
+                    const destination = window.location.pathname + "?" + params;
+                    if (result.batch === {{ current_batch | tojson }} && cards[result.index]) {
+                        history.replaceState(null, "", destination);
+                        cards[result.index].classList.remove("is-flipped");
+                        setActiveCard(result.index);
+                        cardQuery.value = "";
+                    } else {
+                        window.location.assign(destination);
+                    }
+                } catch (error) {
+                    cardQuery.setCustomValidity(error.message);
+                    cardQuery.reportValidity();
+                } finally {
+                    button.disabled = false;
+                }
+            });
+
             function currentCard() {
                 return cards[currentIndex];
+            }
+
+            function revealCard() {
+                const card = currentCard();
+                const bounds = card.getBoundingClientRect();
+                if (window.scrollY > 0 || bounds.bottom > window.innerHeight) {
+                    card.scrollIntoView({ block: bounds.height > window.innerHeight ? "start" : "center" });
+                }
             }
 
             function setActiveCard(nextIndex) {
@@ -936,6 +1019,7 @@
                 card.classList.add("is-active");
                 updateUi();
                 flipCardButton.focus({ preventScroll: true });
+                revealCard();
             }
 
             function flipCurrentCard() {
@@ -945,6 +1029,7 @@
                     ? currentCard().querySelector(".card-back")
                     : flipCardButton;
                 focusTarget.focus({ preventScroll: true });
+                revealCard();
             }
 
             function updateUi() {
@@ -970,6 +1055,17 @@
                 againWordId.value = wordId;
                 memorizedWordId.value = wordId;
                 deleteWordId.value = wordId;
+
+                // Reviewing keeps the order fixed. Deleting shifts the next card into this slot.
+                const url = new URL(window.location.href);
+                url.searchParams.delete("last");
+                url.searchParams.set("index", currentIndex);
+                deleteWordId.form.elements.return_to.value = url.pathname + url.search;
+                const atBatchEnd = currentIndex === cards.length - 1;
+                if (!atBatchEnd) url.searchParams.set("index", currentIndex + 1);
+                const next = atBatchEnd && nextBatch ? nextBatch : url.pathname + url.search;
+                againForm.elements.return_to.value = next;
+                memorizedForm.elements.return_to.value = next;
             }
 
             function syncNotePanel() {

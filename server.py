@@ -40,8 +40,9 @@ load_dotenv()
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
-reader_script = Path(__file__).resolve().parent / "static" / "reader_interactions.js"
-templates.env.globals["reader_interactions_version"] = hashlib.sha256(reader_script.read_bytes()).hexdigest()
+for script_name in ("reader_interactions", "flashcard_back"):
+    script = Path(__file__).resolve().parent / "static" / f"{script_name}.js"
+    templates.env.globals[f"{script_name}_version"] = hashlib.sha256(script.read_bytes()).hexdigest()
 app.mount("/static", StaticFiles(directory="static", check_dir=False), name="static")
 
 # Where are the processed book folders located?
@@ -52,7 +53,8 @@ TRANSLATION_MODEL = os.environ.get("READER3_OPENAI_MODEL", "gpt-5-mini").strip()
 TRANSLATION_TARGET_LANGUAGE = (
     os.environ.get("READER3_TRANSLATION_TARGET_LANGUAGE", "English").strip() or "English"
 )
-MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024
+MAX_UPLOAD_SIZE_MB = 250
+MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 db_table_ready = False
 openai_client = OpenAI(api_key=OPENAI_API_KEY) if OpenAI and OPENAI_API_KEY else None
 upload_jobs: dict[str, dict] = {}
@@ -67,12 +69,30 @@ DICTIONARY_INSTRUCTION = (
     "and references to the passage. "
 )
 
+VISUAL_ASSOCIATION_INSTRUCTION = (
+    "Write one vivid, easy-to-picture scene that captures the same sense as the Context meaning. "
+    "Use second person, present tense and one or two short sentences, with a concrete sensory "
+    "detail and a memorable action or reaction. Pick a detail that directly shows the defining "
+    "feature of this sense. Avoid obscure symbols. Let the reader infer the word or phrase without "
+    "naming it, defining it, or repeating an example. Do not include an emoji or a label in the scene. "
+    "For instance, for clammy skin: You shake someone’s hand. Their palm feels cold and sweaty, "
+    "and you discreetly wipe your own hand on your jeans. "
+)
+
+ASSOCIATION_WHY_INSTRUCTION = (
+    "Explain why the scene fits in one or two short, plain sentences. Name the selected word or "
+    "whole phrase and point to a specific detail in the scene. Explain how that detail illustrates "
+    "the exact meaning in the source sentence. For an analogy, explicitly map the scene to the "
+    "passage. For instance: The palm feels both cold and damp. That combination is what makes "
+    "the hands in the passage clammy. Avoid generic statements, new scenes and extra headings. "
+)
+
 VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Return HTML only. "
     "Do not return markdown. "
     "Do not use <center>. "
     "Do not wrap everything in one <p>. "
-    "Output exactly four blocks in this structure: "
+    "Output exactly five blocks in this structure: "
     '<div class="meaning-block">'
     '<div class="meaning-text">/.../</div>'
     "</div>"
@@ -92,6 +112,11 @@ VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "<li>...</li>"
     "</ol>"
     "</div>"
+    '<div class="meaning-block">'
+    '<div class="meaning-title">Visual association</div>'
+    '<div class="meaning-text">...</div>'
+    '<div class="association-why">...</div>'
+    "</div>"
     "Rules: "
     "For the first block, provide only the word pronunciation using IPA symbols, wrapped in slash marks. "
     "Do not include a title or label for the pronunciation block. "
@@ -106,6 +131,11 @@ VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Each example must use the selected word or phrase naturally in the same contextual sense. "
     "Make the examples different from the source sentence and from one another. "
     "Keep the fourth block title exactly as 'Examples'. "
+    "For the fifth block, use the title 'Visual association'. "
+    "In meaning-text, write the scene. "
+    f"{VISUAL_ASSOCIATION_INSTRUCTION}"
+    "In association-why, provide the connection. "
+    f"{ASSOCIATION_WHY_INSTRUCTION}"
     "Output valid HTML fragments only."
 )
 VOCABULARY_EXPORT_HEADER = ["word", "", "", "context meaning", "", "", "", "sentence"]
@@ -283,18 +313,33 @@ def content_disposition_filename(filename: str) -> str:
     return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{utf8_filename}"
 
 
-def extract_context_meaning(ai_explanation: str) -> str:
+def extract_meaning_text(ai_explanation: str, heading: str, selector: str = ".meaning-text") -> str:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
 
     for block in soup.select(".meaning-block"):
         title = block.select_one(".meaning-title")
-        if not title or " ".join(title.get_text(" ", strip=True).split()).casefold() != "context meaning":
+        if not title or " ".join(title.get_text(" ", strip=True).split()).casefold() != heading:
             continue
 
-        text = block.select_one(".meaning-text")
-        return " ".join((text or block).get_text(" ", strip=True).split())
+        text = block.select_one(selector)
+        if not text and heading == "context meaning":
+            # Some older cards have unwrapped text after the heading.
+            text = block
+        return " ".join(text.get_text(" ", strip=True).split()) if text else ""
 
     return ""
+
+
+def extract_context_meaning(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "context meaning")
+
+
+def extract_visual_association(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "visual association")
+
+
+def extract_association_why(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "visual association", ".association-why")
 
 
 def extract_dictionary_meaning(ai_explanation: str) -> str:
@@ -358,7 +403,7 @@ def extract_examples(ai_explanation: str) -> list[str]:
 def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
     blocks = soup.select(".meaning-block")
-    if len(blocks) != 4:
+    if len(blocks) != 5:
         return False
 
     titles = [
@@ -368,11 +413,13 @@ def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
         for block in blocks
     ]
     return (
-        titles == ["", "context meaning", "dictionary meaning", "examples"]
+        titles == ["", "context meaning", "dictionary meaning", "examples", "visual association"]
         and bool(extract_pronunciation(ai_explanation))
         and bool(extract_context_meaning(ai_explanation))
         and bool(extract_dictionary_meaning(ai_explanation))
         and len(extract_examples(ai_explanation)) == 3
+        and bool(extract_visual_association(ai_explanation))
+        and bool(extract_association_why(ai_explanation))
     )
 
 
@@ -809,7 +856,7 @@ def stage_uploaded_book(upload: UploadFile) -> tuple[str, str]:
                 if total_size > MAX_UPLOAD_SIZE_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"File is too large. Maximum size is {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
+                        detail=f"File is too large. Maximum size is {MAX_UPLOAD_SIZE_MB} MB.",
                     )
                 temp_file.write(chunk)
         with open(temp_book_path, "rb") as staged_file:
@@ -1138,7 +1185,9 @@ async def library_view(request: Request):
             "format": book_format(book),
         })
 
-    return templates.TemplateResponse("library.html", {"request": request, "books": books})
+    return templates.TemplateResponse("library.html", {
+        "request": request, "books": books, "max_upload_mb": MAX_UPLOAD_SIZE_MB,
+    })
 
 
 @app.post("/api/books/upload")
@@ -1759,12 +1808,52 @@ def vocabulary_view(request: Request, book_id: Optional[str] = None):
     })
 
 
+def flashcard_order(reverse: bool) -> str:
+    # Reverse every tie-breaker, including PostgreSQL's default NULL placement.
+    direction = "DESC" if reverse else "ASC"
+    return ", ".join(f"{field} {direction}" for field in (
+        "book_id", "chapter_index", "page_number", "selection_anchor -> 'start_offset'",
+        "created_at", "id",
+    ))
+
+
+@app.get("/api/vocabulary/locate")
+def locate_flashcard(query: str, book_id: Optional[str] = None, reverse: bool = False):
+    term = normalize_word(query)
+    if not term:
+        raise HTTPException(400, "Enter a card number, word, or phrase.")
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable.")
+    where = "WHERE book_id = %s" if book_id else ""
+    params = (os.path.basename(book_id),) if book_id else ()
+    with get_db_connection() as conn:
+        if term.isdecimal():
+            total = conn.execute(f"SELECT COUNT(*) FROM new_words {where}", params).fetchone()[0]
+            position = int(term) if len(term) <= 18 else 0
+            if not 1 <= position <= total:
+                raise HTTPException(400, f"Enter a card number from 1 to {total}.")
+        else:
+            # Rank the whole deck before filtering so a match keeps its card number.
+            position = conn.execute(f"""
+                SELECT MIN(position) FROM (
+                    SELECT normalized_word, ROW_NUMBER() OVER (ORDER BY {flashcard_order(reverse)}) AS position
+                    FROM new_words {where}
+                ) AS deck WHERE normalized_word = %s
+            """, (*params, term)).fetchone()[0]
+            if position is None:
+                raise HTTPException(404, "No exact match in this deck.")
+    batch, index = divmod(position - 1, FLASHCARD_BATCH_SIZE)
+    return {"batch": batch + 1, "index": index}
+
+
 @app.get("/vocabulary/flashcards", response_class=HTMLResponse)
 def vocabulary_flashcards_view(
     request: Request,
     book_id: Optional[str] = None,
     batch: int = 1,
     last: bool = False,
+    index: int = 0,
+    reverse: bool = False,
 ):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
@@ -1791,7 +1880,7 @@ def vocabulary_flashcards_view(
             SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note, note_replies
             FROM new_words
             {where}
-            ORDER BY memorized ASC, created_at DESC, id DESC
+            ORDER BY {flashcard_order(reverse)}
             LIMIT %s OFFSET %s
             """,
             (*params, FLASHCARD_BATCH_SIZE, batch_offset),
@@ -1799,6 +1888,8 @@ def vocabulary_flashcards_view(
 
     def batch_url(number: int, open_last: bool = False) -> str:
         query = {"batch": str(number)}
+        if reverse:
+            query["reverse"] = "true"
         if safe_book_id:
             query["book_id"] = safe_book_id
         if open_last:
@@ -1824,6 +1915,7 @@ def vocabulary_flashcards_view(
         })
 
     notes_by_id = {str(entry["id"]): entry["note"] for entry in flashcards}
+    last_index = max(0, len(flashcards) - 1)
 
     return templates.TemplateResponse("flashcards.html", {
         "request": request,
@@ -1835,7 +1927,9 @@ def vocabulary_flashcards_view(
         "notes_by_id": notes_by_id,
         "replies_by_id": replies_by_id,
         "batch_offset": batch_offset,
-        "active_index": len(flashcards) - 1 if last and flashcards else 0,
+        "current_batch": batch,
+        "reverse": reverse,
+        "active_index": last_index if last else min(max(index, 0), last_index),
         "previous_batch_url": batch_url(batch - 1, open_last=True) if batch > 1 else None,
         "next_batch_url": batch_url(batch + 1) if batch < last_batch else None,
     })
@@ -1847,6 +1941,8 @@ def flashcard_back_fields(explanation: str) -> dict:
         "context_meaning": extract_context_meaning(explanation),
         "dictionary_meaning": extract_dictionary_meaning(explanation),
         "examples": extract_examples(explanation),
+        "visual_association": extract_visual_association(explanation),
+        "association_why": extract_association_why(explanation),
     }
 
 
@@ -1868,8 +1964,7 @@ def vocabulary_card_back(request: Request, word_id: int):
     )
 
 
-@app.post("/api/vocabulary/{word_id}/dictionary")
-def add_dictionary_meaning(word_id: int):
+def load_flashcard_section_source(word_id: int) -> tuple[str, str, str]:
     if not ensure_new_words_table():
         raise HTTPException(503, "PostgreSQL is unavailable")
     with get_db_connection() as conn:
@@ -1878,39 +1973,115 @@ def add_dictionary_meaning(word_id: int):
         ).fetchone()
     if not row:
         raise HTTPException(404, "Card not found.")
-    word, sentence, explanation = row
-    existing = extract_dictionary_meaning(explanation)
-    if existing:
-        return {"dictionary_meaning": existing}
+    return row
+
+
+def request_flashcard_text(word: str, sentence: str, explanation: str, instructions: str,
+                           *, scene: str = "", fields: tuple[str, ...] = ()) -> dict:
     if not explanation:
         raise HTTPException(409, "Wait for the initial explanation to finish.")
     if not openai_client:
-        raise HTTPException(503, "AI definitions are unavailable.")
+        raise HTTPException(503, "AI generation is unavailable.")
+    prompt = (
+        f"Word or phrase: {word}\nSentence: {sentence}\n"
+        f"Context meaning: {extract_context_meaning(explanation)}"
+    )
+    if scene:
+        prompt += f"\nSaved scene: {scene}"
+    output_format = {"type": "text"}
+    if fields:
+        output_format = {
+            "type": "json_schema", "name": "visual_association", "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {key: {"type": "string"} for key in fields},
+                "required": list(fields),
+                "additionalProperties": False,
+            },
+        }
     try:
         response = openai_client.responses.create(
-            model=TRANSLATION_MODEL,
-            instructions=DICTIONARY_INSTRUCTION + "Return just the definition as plain text.",
-            input=(
-                f"Word or phrase: {word}\nSentence: {sentence}\n"
-                f"Context meaning: {extract_context_meaning(explanation)}"
-            ),
+            model=TRANSLATION_MODEL, instructions=instructions, input=prompt,
+            text={"format": output_format},
         )
     except OpenAIError as exc:
-        raise HTTPException(502, "Could not generate a definition.") from exc
-    meaning = " ".join((response.output_text or "").split())
-    if not meaning:
-        raise HTTPException(502, "No definition returned.")
+        raise HTTPException(502, "Could not generate this section.") from exc
+    raw = (response.output_text or "").strip()
+    if not fields:
+        if not raw:
+            raise HTTPException(502, "No definition returned.")
+        return {"dictionary_meaning": " ".join(raw.split())}
+    try:
+        result = json.loads(raw)
+        if not isinstance(result, dict) or not all(
+            isinstance(result.get(k), str) and result[k].strip() for k in fields
+        ):
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(502, "Incomplete visual association. Please retry.") from exc
+    return {key: " ".join(result[key].split()) for key in fields}
 
+
+@app.post("/api/vocabulary/{word_id}/dictionary")
+def add_dictionary_meaning(word_id: int):
+    word, sentence, explanation = load_flashcard_section_source(word_id)
+    existing = extract_dictionary_meaning(explanation)
+    if existing:
+        return {"dictionary_meaning": existing}
+    result = request_flashcard_text(
+        word, sentence, explanation, DICTIONARY_INSTRUCTION + "Return only the definition as plain text."
+    )
+    save_flashcard_section(word_id, explanation, "Dictionary meaning", result["dictionary_meaning"])
+    return result
+
+
+@app.post("/api/vocabulary/{word_id}/visual-association")
+def add_visual_association(word_id: int):
+    word, sentence, explanation = load_flashcard_section_source(word_id)
+    scene = extract_visual_association(explanation)
+    why = extract_association_why(explanation)
+    if scene and why:
+        return {"visual_association": scene, "association_why": why}
+    if scene:
+        instructions = (
+            "Explain the exact saved scene. If it is misleading, identify the mismatch honestly "
+            "and point out what the learner should focus on instead. "
+        )
+        fields = ("association_why",)
+    else:
+        instructions = "For visual_association, " + VISUAL_ASSOCIATION_INSTRUCTION
+        fields = ("visual_association", "association_why")
+    result = request_flashcard_text(
+        word, sentence, explanation,
+        instructions + "For association_why, " + ASSOCIATION_WHY_INSTRUCTION,
+        scene=scene, fields=fields,
+    )
+    if scene:
+        result["visual_association"] = scene
+    save_flashcard_section(
+        word_id, explanation, "Visual association", result["visual_association"], result["association_why"]
+    )
+    return result
+
+
+def save_flashcard_section(word_id: int, explanation: str, heading: str, meaning: str, why: str = "") -> None:
     soup = BeautifulSoup(explanation, "html.parser")
+    for title in soup.select(".meaning-block .meaning-title"):
+        if title.get_text(strip=True).casefold() == heading.casefold():
+            title.find_parent(class_="meaning-block").decompose()
     block = soup.new_tag("div", attrs={"class": "meaning-block"})
-    for name, value in [("meaning-title", "Dictionary meaning"), ("meaning-text", meaning)]:
+    parts = [("meaning-title", heading), ("meaning-text", meaning)]
+    if why:
+        parts.append(("association-why", why))
+    for name, value in parts:
         child = soup.new_tag("div", attrs={"class": name})
         child.string = value
         block.append(child)
-    examples = next((t.find_parent(class_="meaning-block") for t in soup.select(".meaning-title")
-                     if t.get_text(strip=True).casefold() == "examples"), None)
-    if examples:
-        examples.insert_before(block)
+    following = {"examples", "visual association"} if heading == "Dictionary meaning" else set()
+    anchor = next((t.find_parent(class_="meaning-block") for t in soup.select(".meaning-title")
+                   if t.get_text(strip=True).casefold() in following), None)
+    if anchor:
+        anchor.insert_before(block)
     else:
         soup.append(block)
     with get_db_connection() as conn:
@@ -1920,7 +2091,6 @@ def add_dictionary_meaning(word_id: int):
         )
         if not updated.rowcount:
             raise HTTPException(409, "Card changed. Reload the page.")
-    return {"dictionary_meaning": meaning}
 
 
 @app.post("/api/vocabulary/{word_id}/reply")

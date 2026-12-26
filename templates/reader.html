@@ -678,7 +678,8 @@
         .word-card .meaning-title { font-size: 1.15rem; font-weight: 700; margin-bottom: 0.3rem; }
         .word-card .meaning-list { margin: 0; padding: 0; list-style-position: inside; }
         .word-card li + li { margin-top: 0.4rem; }
-        .word-card .add-definition {
+        .word-card .association-why, .word-card .association-action { margin-top: 0.6rem; }
+        .word-card .add-definition, .word-card .add-association {
             background: transparent;
             border: 1px solid var(--panel-border);
             border-radius: 1rem;
@@ -1002,7 +1003,7 @@
         </div>
     </div>
 
-    <script src="/static/flashcard_back.js"></script>
+    <script src="/static/flashcard_back.js?v={{ flashcard_back_version }}"></script>
     <script src="/static/speech.js"></script>
     <script src="/static/reader_interactions.js?v={{ reader_interactions_version }}"></script>
     <script>
