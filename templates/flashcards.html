@@ -32,7 +32,7 @@
         }
 
         body {
-            padding: clamp(1rem, 3vw, 2rem);
+            padding: 0.75rem;
         }
 
         button,
@@ -44,7 +44,7 @@
 
         .shell {
             position: relative;
-            min-height: calc(100vh - 2rem);
+            min-height: calc(100svh - 1.5rem);
             border: 1px solid var(--panel-border);
             border-radius: 32px;
             background:
@@ -66,16 +66,39 @@
 
         .inner {
             position: relative;
-            padding: clamp(1.25rem, 4vw, 3rem);
+            padding: 1rem clamp(0.75rem, 2vw, 2rem);
         }
 
         .topbar {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: flex-end;
             gap: 1rem;
-            margin-bottom: 2rem;
+            margin-bottom: 1rem;
         }
+
+        .card-search {
+            margin-right: auto;
+            width: min(100%, 350px);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .card-search input {
+            flex: 1;
+            min-width: 0;
+            padding: 0.75rem 1rem;
+            border-radius: 999px;
+            border: 1px solid var(--panel-border);
+            background: var(--panel);
+            color: var(--text);
+            font: 0.92rem system-ui, sans-serif;
+        }
+
+        .card-search input::placeholder { color: var(--muted); }
+        .card-search input:focus { outline: 2px solid var(--accent); }
 
         .nav {
             display: flex;
@@ -139,7 +162,6 @@
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
 
-        .study-panel,
         .empty {
             position: relative;
             border: 1px solid var(--panel-border);
@@ -159,28 +181,38 @@
         }
 
         .study-panel {
-            min-height: calc(100vh - 12rem);
-            display: flex;
-            flex-direction: column;
+            display: grid;
+            grid-template-columns: minmax(0, 68rem);
+            grid-template-areas: "card" "controls" "notes";
             justify-content: center;
-            gap: 1.5rem;
+            gap: 1rem;
+        }
+
+        .reviewer {
+            grid-area: card;
+            display: grid;
+            align-items: center;
+            min-height: calc(100svh - 11.25rem);
         }
 
         .study-dock {
+            grid-area: controls;
             display: flex;
-            flex-direction: column;
             align-items: center;
-            justify-content: space-between;
-            gap: 1rem;
-            max-width: 780px;
-            margin: 0 auto;
-            width: 100%;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 0.75rem 1.25rem;
         }
 
         .study-copy {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.3rem 1rem;
+            font-size: 0.88rem;
             color: var(--muted);
-            line-height: 1.6;
             text-align: center;
+            overflow-wrap: anywhere;
         }
 
         .study-stage {
@@ -208,19 +240,11 @@
             transition: width 0.25s ease;
         }
 
-        .reviewer {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 1.25rem;
-            min-height: 0;
-        }
-
         .flashcard {
             position: relative;
-            flex: 0 1 760px;
-            width: min(100%, 760px);
-            min-height: 520px;
+            width: 100%;
+            min-width: 0;
+            overflow-wrap: anywhere;
             padding: 0;
             border: 1px solid var(--panel-border);
             border-radius: 30px;
@@ -231,10 +255,10 @@
         }
 
         .note-panel {
-            flex: 0 0 320px;
-            width: 320px;
-            min-height: 520px;
-            align-self: stretch;
+            grid-area: notes;
+            width: 100%;
+            min-width: 0;
+            scroll-margin-top: 1rem;
             display: flex;
             flex-direction: column;
             padding: 1.25rem;
@@ -269,7 +293,7 @@
         .note-textarea {
             flex: 1;
             width: 100%;
-            min-height: 340px;
+            min-height: 115px;
             resize: none;
             padding: 0.95rem;
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -295,6 +319,43 @@
             margin-top: 0.9rem;
         }
 
+        #previousNote { margin-bottom: 0.7rem; color: var(--muted); font-size: 0.9rem; }
+        #previousNote summary { cursor: pointer; }
+        #previousNote p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; }
+
+        .note-panel-footer .action-btn, .reply-composer .action-btn {
+            padding: 0.45rem 0.8rem;
+            min-height: 36px;
+            white-space: nowrap;
+        }
+
+        .note-panel .action-btn:disabled { opacity: 0.55; cursor: default; }
+        .note-hint { margin: 0; color: var(--muted); font-size: 0.75rem; }
+        .note-chat { margin-top: 0.85rem; border-top: 1px solid var(--panel-border); }
+        .note-thread {
+            position: relative;
+            max-height: 225px;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            font-size: 0.91rem;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+
+        .note-thread p { margin: 0.35rem 0; white-space: pre-wrap; }
+        .note-thread details { color: var(--muted); margin: 0.7rem 0 0.35rem; }
+        .note-thread summary {
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .note-thread strong { color: var(--accent); font-size: 0.8rem; }
+        .reply-composer:not([hidden]) { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.65rem; }
+        .note-panel .reply-input { min-height: 0; min-width: 0; padding: 0.55rem 0.7rem; }
+        #replyStatus:not(:empty) { margin-top: 0.5rem; }
+
         .note-status {
             color: var(--muted);
             font-size: 0.78rem;
@@ -310,10 +371,9 @@
         }
 
         .flashcard-inner {
-            position: relative;
-            width: 100%;
-            height: 100%;
-            min-height: 520px;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            min-height: clamp(24rem, 58svh, 32.5rem);
             transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
             transform-style: preserve-3d;
         }
@@ -323,18 +383,23 @@
         }
 
         .card-face {
-            position: absolute;
-            inset: 0;
+            grid-area: 1 / 1;
             display: flex;
             flex-direction: column;
             border-radius: 30px;
             border: 1px solid rgba(255, 255, 255, 0.04);
-            overflow: hidden;
             backface-visibility: hidden;
             box-shadow: var(--shadow);
         }
 
+        /* Only the visible face determines the height, including newly generated text. */
+        .card-face[inert] {
+            contain: size;
+            overflow: clip;
+        }
+
         .card-front {
+            overflow: clip;
             background:
                 linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 26%),
                 rgba(10, 10, 10, 0.96);
@@ -342,7 +407,7 @@
 
         .card-front-top,
         .card-front-bottom {
-            flex: 1 1 50%;
+            flex: 1 0 auto;
             display: flex;
             flex-direction: column;
             justify-content: center;
@@ -444,42 +509,39 @@
         }
 
         .card-back {
-            display: flex;
             align-items: center;
-            justify-content: flex-start;
-            overflow-y: auto;
-            overscroll-behavior: contain;
-            padding: 1.4rem 1.6rem;
+            justify-content: center;
+            padding: 1.25rem clamp(1rem, 3vw, 2.5rem);
             background:
                 radial-gradient(circle at top, rgba(242, 228, 188, 0.1), transparent 38%),
                 rgba(10, 10, 10, 0.97);
             transform: rotateY(180deg);
         }
 
+        .card-back:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
         .card-back-inner {
             width: 100%;
-            max-width: 1100px;
-            min-height: 100%;
+            max-width: 62rem;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: flex-start;
             text-align: center;
-            gap: 0.7rem;
+            gap: 0.55rem;
         }
 
         .card-back-word {
             margin: 0;
-            font-size: clamp(2rem, 3.8vw, 3.4rem);
+            font-size: clamp(2rem, 3.4vw, 3rem);
             line-height: 1.02;
             letter-spacing: -0.04em;
             color: #fffdf8;
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             font-weight: 800;
-        }
-
-        .card-back-inner > .word-with-pronunciation {
-            margin-bottom: 0.8rem;
         }
 
         .card-back-content {
@@ -493,7 +555,7 @@
 
         .card-back-content .meaning-block {
             width: 100%;
-            margin: 0.35rem 0 0.75rem 0;
+            margin-bottom: 0.85rem;
         }
 
         .card-back-content .meaning-title,
@@ -521,6 +583,9 @@
             font-size: clamp(0.88rem, 1.3vw, 1.08rem);
             white-space: normal;
         }
+
+        .card-back-content .association-why,
+        .card-back-content .association-action { margin-top: 0.6rem; }
 
         .card-back-content .meaning-list,
         .card-back-content ol,
@@ -599,58 +664,50 @@
             line-height: 1.7;
         }
 
-        @media (max-width: 1120px) {
-            .reviewer {
-                flex-direction: column;
+        .review-controls, .shortcut-row {
+            width: 100%;
+        }
+
+        /* Equal side columns keep the card centered independently of the notes. */
+        @media (min-width: 94rem) {
+            .study-panel {
+                grid-template-columns: 1fr minmax(0, min(68rem, 58vw)) 1fr;
+                grid-template-areas:
+                    ". card notes"
+                    ". controls .";
             }
 
             .note-panel {
-                flex-basis: auto;
-                width: min(100%, 760px);
-                min-height: 300px;
+                max-width: 21rem;
+                align-self: center;
+                min-height: 32.5rem;
             }
 
-            .note-textarea {
-                min-height: 180px;
-            }
+            .notes-link { display: none; }
+        }
+
+        @media (max-height: 768px) {
+            .card-back { padding-block: 0.85rem; }
+            .card-back-content .meaning-block { margin-bottom: 0.65rem; }
         }
 
         @media (max-width: 720px) {
-            body {
-                padding: 0.8rem;
-            }
+            body { padding: 0; }
 
             .shell {
-                min-height: calc(100vh - 1.6rem);
-                border-radius: 24px;
+                min-height: 100svh;
+                border: 0;
+                border-radius: 0;
             }
 
-            .inner {
-                padding: 1.1rem;
+            .topbar, .nav {
+                justify-content: center;
+                gap: 0.5rem;
             }
 
-            .topbar,
-            .study-dock {
-                align-items: stretch;
-                flex-direction: column;
-            }
-
-            .nav {
-                width: 100%;
-            }
-
-            .progress {
-                width: 100%;
-            }
-
-            .study-copy {
-                text-align: left;
-            }
-
-            .flashcard,
-            .flashcard-inner {
-                min-height: 440px;
-            }
+            .card-search { margin: 0; }
+            .pill { padding: 0.55rem 0.7rem; }
+            .reviewer { min-height: 0; }
 
             .card-front-top,
             .card-front-bottom,
@@ -676,6 +733,7 @@
             }
         }
     </style>
+    <script src="/static/flashcard_back.js?v={{ flashcard_back_version }}"></script>
     <script src="/static/speech.js"></script>
     <script src="/static/flashcard_interactions.js"></script>
 </head>
@@ -683,7 +741,15 @@
     <main class="shell">
         <div class="inner">
             <div class="topbar">
+                {% if flashcards %}
+                    <form class="card-search" role="search" id="cardSearch">
+                        <input type="search" id="cardQuery" required placeholder="Card number, word, or phrase"
+                            aria-label="Find a card by number, exact word, or phrase" autocomplete="off">
+                        <button class="action-btn is-accent" type="submit">Go</button>
+                    </form>
+                {% endif %}
                 <div class="nav">
+                    {% if flashcards %}<a href="#noteTextarea" class="pill notes-link">Notes &amp; thoughts</a>{% endif %}
                     <a href="/" class="pill">Library</a>
                     {% if book_id %}
                         <a href="/read/{{ book_id }}" class="pill">Back To Reader</a>
@@ -702,12 +768,12 @@
                     <div class="reviewer">
                         {% for entry in flashcards %}
                             <div
-                                class="flashcard{% if loop.index0 == 0 %} is-active{% endif %}"
+                                class="flashcard{% if loop.index0 == active_index %} is-active{% endif %}"
                                 data-index="{{ loop.index0 }}"
                                 data-word-id="{{ entry.id }}"
                                 data-word="{{ entry.word|e }}"
                                 data-memorized="{{ 'true' if entry.memorized else 'false' }}"
-                                {% if loop.index0 != 0 %}hidden{% endif %}
+                                {% if loop.index0 != active_index %}hidden{% endif %}
                             >
                                 <div class="flashcard-inner">
                                     <article class="card-face card-front">
@@ -753,36 +819,7 @@
                                                 </button>
                                             </div>
 
-                                            <div class="card-back-content">
-                                                {% if entry.pronunciation or entry.context_meaning or entry.examples %}
-                                                    {% if entry.pronunciation %}
-                                                        <div class="meaning-block">
-                                                            <div class="meaning-text">{{ entry.pronunciation }}</div>
-                                                        </div>
-                                                    {% endif %}
-                                                    {% if entry.context_meaning %}
-                                                        <div class="meaning-block">
-                                                            <div class="meaning-title">Context meaning</div>
-                                                            <div class="meaning-text">{{ entry.context_meaning }}</div>
-                                                        </div>
-                                                    {% endif %}
-                                                    {% if entry.examples %}
-                                                        <div class="meaning-block">
-                                                            <div class="meaning-title">Examples</div>
-                                                            <ol class="meaning-list">
-                                                                {% for example in entry.examples %}
-                                                                    <li>{{ example }}</li>
-                                                                {% endfor %}
-                                                            </ol>
-                                                        </div>
-                                                    {% endif %}
-                                                {% else %}
-                                                    <div class="meaning-block">
-                                                        <div class="meaning-title">Context meaning</div>
-                                                        <div class="meaning-text">No AI explanation was saved for this word yet.</div>
-                                                    </div>
-                                                {% endif %}
-                                            </div>
+                                            {% include "flashcard_back.html" %}
 
                                             <div class="card-tip">Space or Enter to flip back</div>
                                         </div>
@@ -790,29 +827,45 @@
                                 </div>
                             </div>
                         {% endfor %}
-
-                        <aside class="note-panel" aria-labelledby="notePanelTitle">
-                            <div class="note-panel-header">
-                                <h2 class="note-panel-title" id="notePanelTitle">Notes &amp; thoughts</h2>
-                                <p class="note-panel-word" id="notePanelWord"></p>
-                            </div>
-                            <textarea
-                                class="note-textarea"
-                                id="noteTextarea"
-                                maxlength="20000"
-                                placeholder="Write notes, connections, examples, or anything you want to remember…"
-                                aria-label="Notes for the active flashcard"
-                            ></textarea>
-                            <div class="note-panel-footer">
-                                <span class="note-status" id="noteStatus" role="status" aria-live="polite">Saved</span>
-                                <button type="button" class="action-btn is-accent" id="saveNote">Save note</button>
-                            </div>
-                        </aside>
                     </div>
 
                     <div class="study-dock">
+                        <div class="review-controls">
+                            <button type="button" class="nav-btn" id="prevCard">Previous</button>
+                            <button type="button" class="nav-btn" id="flipCard">Flip</button>
+                            <button type="button" class="nav-btn" id="nextCard">Next</button>
+
+                            <form method="post" action="/vocabulary/toggle" id="againForm">
+                                <input type="hidden" name="word_id" id="againWordId" value="{{ flashcards[active_index].id }}">
+                                <input type="hidden" name="memorized" value="false">
+                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                                <button type="submit" class="action-btn is-danger">Again</button>
+                            </form>
+
+                            <form method="post" action="/vocabulary/toggle" id="memorizedForm">
+                                <input type="hidden" name="word_id" id="memorizedWordId" value="{{ flashcards[active_index].id }}">
+                                <input type="hidden" name="memorized" value="true">
+                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                                <button type="submit" class="action-btn is-accent">Remembered</button>
+                            </form>
+
+                            <form method="get" action="/vocabulary/flashcards" id="directionForm">
+                                {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
+                                {% if not reverse %}<input type="hidden" name="reverse" value="true">{% endif %}
+                                <button type="submit" class="action-btn" id="changeDirection">
+                                    {{ "Start from the beginning" if reverse else "Going from the backward" }}
+                                </button>
+                            </form>
+
+                            <form method="post" action="/vocabulary/delete" id="deleteForm">
+                                <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[active_index].id }}">
+                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                                <button type="submit" class="action-btn is-danger">Delete</button>
+                            </form>
+                        </div>
+
                         <div class="study-copy">
-                            <div id="studyCounter">Card 1 of {{ total_count }}</div>
+                            <div id="studyCounter">Card {{ batch_offset + active_index + 1 }} of {{ total_count }}</div>
                             <div id="studyStatus">Front side</div>
                             <div class="hero-copy">{% if book_title %}{{ book_title }}{% else %}Vocabulary Flashcards{% endif %}</div>
                         </div>
@@ -822,32 +875,6 @@
                             </div>
                             <span class="status-pill" id="memorizedBadge">Reviewing</span>
                         </div>
-                        <div class="review-controls">
-                            <button type="button" class="nav-btn" id="prevCard">Previous</button>
-                            <button type="button" class="nav-btn" id="flipCard">Flip</button>
-                            <button type="button" class="nav-btn" id="nextCard">Next</button>
-
-                            <form method="post" action="/vocabulary/toggle" id="againForm">
-                                <input type="hidden" name="word_id" id="againWordId" value="{{ flashcards[0].id }}">
-                                <input type="hidden" name="memorized" value="false">
-                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-                                <button type="submit" class="action-btn is-danger">Again</button>
-                            </form>
-
-                            <form method="post" action="/vocabulary/toggle" id="memorizedForm">
-                                <input type="hidden" name="word_id" id="memorizedWordId" value="{{ flashcards[0].id }}">
-                                <input type="hidden" name="memorized" value="true">
-                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-                                <button type="submit" class="action-btn is-accent">Remembered</button>
-                            </form>
-
-                            <form method="post" action="/vocabulary/delete" id="deleteForm">
-                                <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[0].id }}">
-                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-                                <button type="submit" class="action-btn is-danger">Delete</button>
-                            </form>
-                        </div>
-
                         <div class="shortcut-row">
                             <span class="shortcut"><kbd>Space</kbd> or <kbd>Enter</kbd> flip card</span>
                             <span class="shortcut"><kbd>←</kbd> previous</span>
@@ -856,6 +883,37 @@
                             <span class="shortcut"><kbd>R</kbd> remembered</span>
                         </div>
                     </div>
+
+                    <aside class="note-panel" aria-labelledby="notePanelTitle">
+                        <div class="note-panel-header">
+                            <h2 class="note-panel-title" id="notePanelTitle">Notes &amp; thoughts</h2>
+                            <p class="note-panel-word" id="notePanelWord"></p>
+                        </div>
+                        <details id="previousNote" hidden>
+                            <summary>Previous note</summary>
+                            <p></p>
+                        </details>
+                        <textarea
+                            class="note-textarea"
+                            id="noteTextarea"
+                            maxlength="20000"
+                            placeholder="Write a thought, ask a question, or try using the word in a sentence…"
+                            aria-label="Notes for the active flashcard"
+                        ></textarea>
+                        <div class="note-panel-footer">
+                            <p class="note-hint">Enter to ask AI<br>Shift+Enter for a new line</p>
+                            <button type="button" class="action-btn is-accent" id="askNote">Ask AI</button>
+                        </div>
+                        <div id="replyStatus" class="note-status" role="status"></div>
+                        <div class="note-chat" id="noteChat" hidden>
+                            <div id="noteThread" class="note-thread" aria-live="polite" tabindex="0" aria-label="AI conversation"></div>
+                            <div class="reply-composer">
+                                <textarea id="followUp" class="note-textarea reply-input" rows="1" maxlength="20000"
+                                    placeholder="Ask a follow-up…" aria-label="Follow-up question"></textarea>
+                                <button type="button" class="action-btn" id="sendFollowUp">Send</button>
+                            </div>
+                        </div>
+                    </aside>
                 </section>
             {% endif %}
         </div>
@@ -878,23 +936,79 @@
             const memorizedForm = document.getElementById("memorizedForm");
             const noteTextarea = document.getElementById("noteTextarea");
             const notePanelWord = document.getElementById("notePanelWord");
-            const noteStatus = document.getElementById("noteStatus");
-            const saveNoteButton = document.getElementById("saveNote");
+            const previousNote = document.getElementById("previousNote");
+            const questionDrafts = new Map();
             const pronounceButtons = Array.from(document.querySelectorAll(".pronounce-button"));
             const notesById = new Map(Object.entries({{ notes_by_id | tojson }}));
-            const noteSaveChains = new Map();
-            const dirtyNoteIds = new Set();
+            const repliesById = new Map(Object.entries({{ replies_by_id | default({}) | tojson }}));
+            const pendingReplies = new Set();
+            const replyErrors = new Map();
+            const followUpDrafts = new Map();
+            const askNote = document.getElementById("askNote");
+            const followUp = document.getElementById("followUp");
+            const sendFollowUp = document.getElementById("sendFollowUp");
+            const noteChat = document.getElementById("noteChat");
+            const noteThread = document.getElementById("noteThread");
+            const replyStatus = document.getElementById("replyStatus");
+            const batchOffset = {{ batch_offset | tojson }};
+            const deckSize = {{ total_count | tojson }};
+            const previousBatch = {{ previous_batch_url | tojson }};
+            const nextBatch = {{ next_batch_url | tojson }};
 
-            let currentIndex = 0;
-            let noteSaveTimer = null;
+            let currentIndex = {{ active_index | tojson }};
+            const cardQuery = document.getElementById("cardQuery");
+            cardQuery.addEventListener("input", () => cardQuery.setCustomValidity(""));
+            document.getElementById("cardSearch").addEventListener("submit", async event => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const button = form.querySelector("button");
+                if (button.disabled) return;
+                const query = cardQuery.value.trim();
+                const params = new URLSearchParams(window.location.search);
+                params.delete("last");
+                const lookup = new URLSearchParams({ query });
+                for (const key of ["book_id", "reverse"]) {
+                    if (params.has(key)) lookup.set(key, params.get(key));
+                }
+                button.disabled = true;
+                try {
+                    const response = await fetch("/api/vocabulary/locate?" + lookup);
+                    const result = await response.json();
+                    if (cardQuery.value.trim() !== query) return;
+                    if (!response.ok) throw new Error(result.detail || "Search failed.");
+                    params.set("batch", result.batch);
+                    params.set("index", result.index);
+                    const destination = window.location.pathname + "?" + params;
+                    if (result.batch === {{ current_batch | tojson }} && cards[result.index]) {
+                        history.replaceState(null, "", destination);
+                        cards[result.index].classList.remove("is-flipped");
+                        setActiveCard(result.index);
+                        cardQuery.value = "";
+                    } else {
+                        window.location.assign(destination);
+                    }
+                } catch (error) {
+                    cardQuery.setCustomValidity(error.message);
+                    cardQuery.reportValidity();
+                } finally {
+                    button.disabled = false;
+                }
+            });
 
             function currentCard() {
                 return cards[currentIndex];
             }
 
+            function revealCard() {
+                const card = currentCard();
+                const bounds = card.getBoundingClientRect();
+                if (window.scrollY > 0 || bounds.bottom > window.innerHeight) {
+                    card.scrollIntoView({ block: bounds.height > window.innerHeight ? "start" : "center" });
+                }
+            }
+
             function setActiveCard(nextIndex) {
                 window.Reader3Speech.stop();
-                flushActiveNote();
                 cards[currentIndex].hidden = true;
                 cards[currentIndex].classList.remove("is-active");
 
@@ -905,6 +1019,7 @@
                 card.classList.add("is-active");
                 updateUi();
                 flipCardButton.focus({ preventScroll: true });
+                revealCard();
             }
 
             function flipCurrentCard() {
@@ -914,20 +1029,21 @@
                     ? currentCard().querySelector(".card-back")
                     : flipCardButton;
                 focusTarget.focus({ preventScroll: true });
+                revealCard();
             }
 
             function updateUi() {
                 const card = currentCard();
                 const isFlipped = card.classList.contains("is-flipped");
                 const isMemorized = card.dataset.memorized === "true";
-                const cardNumber = currentIndex + 1;
+                const cardNumber = batchOffset + currentIndex + 1;
 
-                studyCounter.textContent = `Card ${cardNumber} of ${cards.length}`;
+                studyCounter.textContent = `Card ${cardNumber} of ${deckSize}`;
                 studyStatus.textContent = isFlipped ? "Back side" : "Front side";
                 memorizedBadge.textContent = isMemorized ? "Memorized" : "Reviewing";
-                progressBar.style.width = `${(cardNumber / cards.length) * 100}%`;
-                prevCardButton.disabled = currentIndex === 0;
-                nextCardButton.disabled = currentIndex === cards.length - 1;
+                progressBar.style.width = `${(cardNumber / deckSize) * 100}%`;
+                prevCardButton.disabled = currentIndex === 0 && !previousBatch;
+                nextCardButton.disabled = currentIndex === cards.length - 1 && !nextBatch;
                 window.Reader3FlashcardInteractions.syncFaceInteractivity(card, isFlipped);
                 syncWordIds();
                 syncNotePanel();
@@ -939,11 +1055,17 @@
                 againWordId.value = wordId;
                 memorizedWordId.value = wordId;
                 deleteWordId.value = wordId;
-            }
 
-            function setNoteStatus(message, isError = false) {
-                noteStatus.textContent = message;
-                noteStatus.classList.toggle("is-error", isError);
+                // Reviewing keeps the order fixed. Deleting shifts the next card into this slot.
+                const url = new URL(window.location.href);
+                url.searchParams.delete("last");
+                url.searchParams.set("index", currentIndex);
+                deleteWordId.form.elements.return_to.value = url.pathname + url.search;
+                const atBatchEnd = currentIndex === cards.length - 1;
+                if (!atBatchEnd) url.searchParams.set("index", currentIndex + 1);
+                const next = atBatchEnd && nextBatch ? nextBatch : url.pathname + url.search;
+                againForm.elements.return_to.value = next;
+                memorizedForm.elements.return_to.value = next;
             }
 
             function syncNotePanel() {
@@ -951,67 +1073,73 @@
                 const wordId = card.dataset.wordId;
                 const word = card.querySelector(".word").textContent.trim();
                 notePanelWord.textContent = `For “${word}”`;
-                noteTextarea.value = notesById.get(wordId) || "";
-                setNoteStatus("Saved");
+                previousNote.hidden = !notesById.get(wordId);
+                previousNote.open = false;
+                previousNote.querySelector("p").textContent = notesById.get(wordId) || "";
+                noteTextarea.value = questionDrafts.get(wordId) || "";
+                renderReplies(wordId);
             }
 
-            function saveNote(wordId, note) {
-                notesById.set(wordId, note);
-                const previousSave = noteSaveChains.get(wordId) || Promise.resolve();
-                const nextSave = previousSave
-                    .catch(() => null)
-                    .then(() => fetch(`/api/vocabulary/${encodeURIComponent(wordId)}/note`, {
+            function renderReplies(wordId) {
+                if (currentCard().dataset.wordId !== wordId) return;
+                const turns = repliesById.get(wordId) || [];
+                noteChat.hidden = !turns.length;
+                followUp.value = followUpDrafts.get(wordId) || "";
+                noteThread.replaceChildren();
+                for (const {question, answer} of turns) {
+                    const details = document.createElement("details");
+                    const summary = document.createElement("summary");
+                    summary.textContent = "You · " + question;
+                    const fullText = document.createElement("p");
+                    fullText.textContent = question;
+                    details.append(summary, fullText);
+                    const label = document.createElement("strong");
+                    label.textContent = "AI reply";
+                    const text = document.createElement("p");
+                    text.textContent = answer;
+                    noteThread.append(details, label, text);
+                }
+                noteThread.scrollTop = noteThread.querySelector("details:last-of-type")?.offsetTop || 0;
+                updateReplyStatus(wordId);
+            }
+
+            function updateReplyStatus(wordId) {
+                if (currentCard().dataset.wordId !== wordId) return;
+                const pending = pendingReplies.has(wordId);
+                askNote.disabled = pending || !noteTextarea.value.trim();
+                sendFollowUp.disabled = pending || !followUp.value.trim();
+                replyStatus.textContent = pending ? "Thinking…" : replyErrors.get(wordId) || "";
+                replyStatus.classList.toggle("is-error", replyErrors.has(wordId));
+            }
+
+            async function requestReply(input) {
+                const id = currentCard().dataset.wordId;
+                const message = input.value.trim();
+                if (!message || pendingReplies.has(id)) return;
+                pendingReplies.add(id);
+                replyErrors.delete(id);
+                updateReplyStatus(id);
+                try {
+                    const response = await fetch(`/api/vocabulary/${id}/reply`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ note }),
-                        keepalive: true,
-                    }))
-                    .then((response) => {
-                        if (!response.ok) {
-                            throw new Error("Note could not be saved.");
-                        }
-                        if (notesById.get(wordId) === note) {
-                            dirtyNoteIds.delete(wordId);
-                        }
-                        if (currentCard().dataset.wordId === wordId && noteTextarea.value === note) {
-                            setNoteStatus("Saved");
-                        }
-                    })
-                    .catch((error) => {
-                        if (currentCard().dataset.wordId === wordId) {
-                            setNoteStatus(error.message || "Note could not be saved.", true);
-                        }
+                        body: JSON.stringify({ note: message }),
                     });
-                noteSaveChains.set(wordId, nextSave);
-                return nextSave;
-            }
-
-            function flushActiveNote() {
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                    noteSaveTimer = null;
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.detail || "Could not get a reply.");
+                    repliesById.set(id, result.replies);
+                    const drafts = input === followUp ? followUpDrafts : questionDrafts;
+                    if (drafts.get(id)?.trim() === message) {
+                        drafts.delete(id);
+                        if (currentCard().dataset.wordId === id) input.value = "";
+                    }
+                    renderReplies(id);
+                } catch (error) {
+                    replyErrors.set(id, error.message || "Could not get a reply. Please retry.");
+                } finally {
+                    pendingReplies.delete(id);
+                    updateReplyStatus(id);
                 }
-                const wordId = currentCard().dataset.wordId;
-                const note = noteTextarea.value;
-                if (dirtyNoteIds.has(wordId)) {
-                    saveNote(wordId, note);
-                }
-            }
-
-            function scheduleNoteSave() {
-                const wordId = currentCard().dataset.wordId;
-                const note = noteTextarea.value;
-                notesById.set(wordId, note);
-                dirtyNoteIds.add(wordId);
-                setNoteStatus("Unsaved changes");
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                }
-                noteSaveTimer = window.setTimeout(() => {
-                    noteSaveTimer = null;
-                    setNoteStatus("Saving…");
-                    saveNote(wordId, note);
-                }, 700);
             }
 
             cards.forEach((card) => {
@@ -1034,14 +1162,16 @@
             prevCardButton.addEventListener("click", () => {
                 if (currentIndex > 0) {
                     setActiveCard(currentIndex - 1);
-                    syncWordIds();
+                } else {
+                    window.location.assign(previousBatch);
                 }
             });
 
             nextCardButton.addEventListener("click", () => {
                 if (currentIndex < cards.length - 1) {
                     setActiveCard(currentIndex + 1);
-                    syncWordIds();
+                } else {
+                    window.location.assign(nextBatch);
                 }
             });
 
@@ -1049,20 +1179,22 @@
                 flipCurrentCard();
             });
 
-            noteTextarea.addEventListener("input", scheduleNoteSave);
-            saveNoteButton.addEventListener("click", () => {
-                if (noteSaveTimer) {
-                    window.clearTimeout(noteSaveTimer);
-                    noteSaveTimer = null;
-                }
-                setNoteStatus("Saving…");
-                saveNote(currentCard().dataset.wordId, noteTextarea.value);
-            });
-
-            window.addEventListener("pagehide", () => {
-                flushActiveNote();
-                window.Reader3Speech.stop();
-            });
+            for (const input of [noteTextarea, followUp]) {
+                input.addEventListener("input", () => {
+                    const id = currentCard().dataset.wordId;
+                    const drafts = input === followUp ? followUpDrafts : questionDrafts;
+                    drafts.set(id, input.value);
+                    updateReplyStatus(id);
+                });
+                input.addEventListener("keydown", event => {
+                    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+                    event.preventDefault();
+                    if (!event.repeat) requestReply(input);
+                });
+            }
+            askNote.addEventListener("click", () => requestReply(noteTextarea));
+            sendFollowUp.addEventListener("click", () => requestReply(followUp));
+            window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
             document.addEventListener("keydown", (event) => {
                 const tagName = event.target instanceof HTMLElement ? event.target.tagName : "";

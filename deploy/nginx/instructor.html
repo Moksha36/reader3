@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Instructor sign-in · Reader 3</title>
+    <link rel="icon" href="data:,">
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            background: #080808;
+            font: 1rem/1.6 system-ui, sans-serif;
+        }
+        dialog {
+            position: static;
+            box-sizing: border-box;
+            width: min(28rem, 90vw);
+            padding: clamp(1.5rem, 6vw, 2.5rem);
+            border: 1px solid #393632;
+            border-radius: 1.5rem;
+            background: #191817;
+            color: #faf8f4;
+        }
+        h1 { margin: 0; font: 2rem Georgia, serif; }
+        p { margin: 1rem 0 1.5rem; color: #ded8ce; }
+        a {
+            display: block;
+            padding: 0.75rem;
+            border-radius: 0.75rem;
+            background: #f2e4bc;
+            color: #191817;
+            font-weight: 600;
+            text-align: center;
+            text-decoration: none;
+        }
+        a:hover { background: #fff3d2; }
+        a:focus-visible { outline: 2px solid #f2e4bc; outline-offset: 4px; }
+    </style>
+</head>
+<body>
+    <dialog open aria-labelledby="heading" aria-describedby="instructions">
+        <h1 id="heading">Instructor sign-in</h1>
+        <p id="instructions">You’ll find the username and password for Reader 3 in the
+            <strong>Additional Notes</strong> section of my <strong>Website 2</strong> submission.</p>
+        <a href="/?signin=1">Continue to sign in</a>
+    </dialog>
+</body>
+</html>

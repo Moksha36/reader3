@@ -13,7 +13,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 import psycopg
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -40,8 +40,9 @@ load_dotenv()
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
-reader_script = Path(__file__).resolve().parent / "static" / "reader_interactions.js"
-templates.env.globals["reader_interactions_version"] = hashlib.sha256(reader_script.read_bytes()).hexdigest()
+for script_name in ("reader_interactions", "flashcard_back"):
+    script = Path(__file__).resolve().parent / "static" / f"{script_name}.js"
+    templates.env.globals[f"{script_name}_version"] = hashlib.sha256(script.read_bytes()).hexdigest()
 app.mount("/static", StaticFiles(directory="static", check_dir=False), name="static")
 
 # Where are the processed book folders located?
@@ -52,23 +53,55 @@ TRANSLATION_MODEL = os.environ.get("READER3_OPENAI_MODEL", "gpt-5-mini").strip()
 TRANSLATION_TARGET_LANGUAGE = (
     os.environ.get("READER3_TRANSLATION_TARGET_LANGUAGE", "English").strip() or "English"
 )
-MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024
+MAX_UPLOAD_SIZE_MB = 250
+MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 db_table_ready = False
 openai_client = OpenAI(api_key=OPENAI_API_KEY) if OpenAI and OPENAI_API_KEY else None
 upload_jobs: dict[str, dict] = {}
 upload_jobs_lock = threading.Lock()
+
+DICTIONARY_INSTRUCTION = (
+    "Choose exactly one sense of the selected word or whole phrase that best fits the source sentence "
+    "and matches the Context meaning. Use the grammar and surrounding words to disambiguate it. "
+    "Preserve figurative, idiomatic, technical, or historical usage even when a literal or more common "
+    "sense exists. Give the part of speech as used here when applicable, followed by a concise, "
+    "standalone dictionary definition in plain English. Omit other senses, examples, etymology, "
+    "and references to the passage. "
+)
+
+VISUAL_ASSOCIATION_INSTRUCTION = (
+    "Write one vivid, easy-to-picture scene that captures the same sense as the Context meaning. "
+    "Use second person, present tense and one or two short sentences, with a concrete sensory "
+    "detail and a memorable action or reaction. Pick a detail that directly shows the defining "
+    "feature of this sense. Avoid obscure symbols. Let the reader infer the word or phrase without "
+    "naming it, defining it, or repeating an example. Do not include an emoji or a label in the scene. "
+    "For instance, for clammy skin: You shake someone’s hand. Their palm feels cold and sweaty, "
+    "and you discreetly wipe your own hand on your jeans. "
+)
+
+ASSOCIATION_WHY_INSTRUCTION = (
+    "Explain why the scene fits in one or two short, plain sentences. Name the selected word or "
+    "whole phrase and point to a specific detail in the scene. Explain how that detail illustrates "
+    "the exact meaning in the source sentence. For an analogy, explicitly map the scene to the "
+    "passage. For instance: The palm feels both cold and damp. That combination is what makes "
+    "the hands in the passage clammy. Avoid generic statements, new scenes and extra headings. "
+)
 
 VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Return HTML only. "
     "Do not return markdown. "
     "Do not use <center>. "
     "Do not wrap everything in one <p>. "
-    "Output exactly three blocks in this structure: "
+    "Output exactly five blocks in this structure: "
     '<div class="meaning-block">'
     '<div class="meaning-text">/.../</div>'
     "</div>"
     '<div class="meaning-block">'
     '<div class="meaning-title">Context meaning</div>'
+    '<div class="meaning-text">...</div>'
+    "</div>"
+    '<div class="meaning-block">'
+    '<div class="meaning-title">Dictionary meaning</div>'
     '<div class="meaning-text">...</div>'
     "</div>"
     '<div class="meaning-block">'
@@ -79,6 +112,11 @@ VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "<li>...</li>"
     "</ol>"
     "</div>"
+    '<div class="meaning-block">'
+    '<div class="meaning-title">Visual association</div>'
+    '<div class="meaning-text">...</div>'
+    '<div class="association-why">...</div>'
+    "</div>"
     "Rules: "
     "For the first block, provide only the word pronunciation using IPA symbols, wrapped in slash marks. "
     "Do not include a title or label for the pronunciation block. "
@@ -87,10 +125,17 @@ VOCABULARY_EXPLANATION_SYSTEM_PROMPT = (
     "Use 2 to 4 concise sentences that explain the selected sense, its nuance, and why it fits the source sentence. "
     "Do not add unrelated general definitions. "
     "Keep the second block title exactly as 'Context meaning'. "
-    "For the third block, provide exactly three distinct, natural example sentences. "
+    "For the third block, use the title 'Dictionary meaning'. "
+    f"{DICTIONARY_INSTRUCTION}"
+    "For the fourth block, provide exactly three distinct, natural example sentences. "
     "Each example must use the selected word or phrase naturally in the same contextual sense. "
     "Make the examples different from the source sentence and from one another. "
-    "Keep the third block title exactly as 'Examples'. "
+    "Keep the fourth block title exactly as 'Examples'. "
+    "For the fifth block, use the title 'Visual association'. "
+    "In meaning-text, write the scene. "
+    f"{VISUAL_ASSOCIATION_INSTRUCTION}"
+    "In association-why, provide the connection. "
+    f"{ASSOCIATION_WHY_INSTRUCTION}"
     "Output valid HTML fragments only."
 )
 VOCABULARY_EXPORT_HEADER = ["word", "", "", "context meaning", "", "", "", "sentence"]
@@ -160,6 +205,10 @@ class AiNoteCreate(BaseModel):
     selection_anchor: Optional[dict] = None
 
 
+class AiNoteFollowUp(BaseModel):
+    question: str
+
+
 class ConceptCreate(BaseModel):
     book_id: str
     page_number: int
@@ -193,6 +242,7 @@ class VocabularyNoteUpdate(BaseModel):
 PAGE_TEXT_TARGET = 1000
 PAGE_BLOCK_LIMIT = 8
 BLOCK_TEXT_TARGET = 500
+FLASHCARD_BATCH_SIZE = 40
 
 
 def get_db_connection():
@@ -263,17 +313,44 @@ def content_disposition_filename(filename: str) -> str:
     return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{utf8_filename}"
 
 
-def extract_context_meaning(ai_explanation: str) -> str:
+def extract_meaning_text(ai_explanation: str, heading: str, selector: str = ".meaning-text") -> str:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
 
     for block in soup.select(".meaning-block"):
         title = block.select_one(".meaning-title")
-        if not title or " ".join(title.get_text(" ", strip=True).split()).casefold() != "context meaning":
+        if not title or " ".join(title.get_text(" ", strip=True).split()).casefold() != heading:
             continue
 
-        text = block.select_one(".meaning-text")
-        return " ".join((text or block).get_text(" ", strip=True).split())
+        text = block.select_one(selector)
+        if not text and heading == "context meaning":
+            # Some older cards have unwrapped text after the heading.
+            text = block
+        return " ".join(text.get_text(" ", strip=True).split()) if text else ""
 
+    return ""
+
+
+def extract_context_meaning(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "context meaning")
+
+
+def extract_visual_association(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "visual association")
+
+
+def extract_association_why(ai_explanation: str) -> str:
+    return extract_meaning_text(ai_explanation, "visual association", ".association-why")
+
+
+def extract_dictionary_meaning(ai_explanation: str) -> str:
+    soup = BeautifulSoup(ai_explanation or "", "html.parser")
+    for block in soup.select(".meaning-block"):
+        title = block.select_one(".meaning-title")
+        if not title or title.get_text(strip=True).casefold() not in {"dictionary meaning", "general meaning"}:
+            continue
+        # Older cards stored general definitions as list items.
+        parts = block.select("li") or block.select(".meaning-text")
+        return "\n".join(" ".join(part.stripped_strings) for part in parts).strip()
     return ""
 
 
@@ -326,7 +403,7 @@ def extract_examples(ai_explanation: str) -> list[str]:
 def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
     blocks = soup.select(".meaning-block")
-    if len(blocks) != 3:
+    if len(blocks) != 5:
         return False
 
     titles = [
@@ -336,10 +413,13 @@ def is_valid_vocabulary_explanation(ai_explanation: str) -> bool:
         for block in blocks
     ]
     return (
-        titles == ["", "context meaning", "examples"]
+        titles == ["", "context meaning", "dictionary meaning", "examples", "visual association"]
         and bool(extract_pronunciation(ai_explanation))
         and bool(extract_context_meaning(ai_explanation))
+        and bool(extract_dictionary_meaning(ai_explanation))
         and len(extract_examples(ai_explanation)) == 3
+        and bool(extract_visual_association(ai_explanation))
+        and bool(extract_association_why(ai_explanation))
     )
 
 
@@ -439,14 +519,7 @@ def translate_word_with_openai(word: str, sentence: str) -> str:
     return explanation if is_valid_vocabulary_explanation(explanation) else ""
 
 
-def populate_ai_explanation(
-    book_id: str,
-    chapter_index: int,
-    page_number: int,
-    normalized_word: str,
-    word: str,
-    sentence: str,
-) -> None:
+def populate_ai_explanation(word_id: int, word: str, sentence: str) -> None:
     explanation = translate_word_with_openai(word, sentence)
     if not explanation:
         return
@@ -458,13 +531,10 @@ def populate_ai_explanation(
                     """
                     UPDATE new_words
                     SET ai_explanation = %s
-                    WHERE book_id = %s
-                      AND chapter_index = %s
-                      AND page_number = %s
-                      AND normalized_word = %s
+                    WHERE id = %s
                       AND ai_explanation = ''
                     """,
-                    (explanation, book_id, chapter_index, page_number, normalized_word),
+                    (explanation, word_id),
                 )
             conn.commit()
     except psycopg.Error as exc:
@@ -497,8 +567,7 @@ def ensure_new_words_table() -> bool:
                         location_label TEXT NOT NULL DEFAULT '',
                         selection_anchor JSONB,
                         note TEXT NOT NULL DEFAULT '',
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        UNIQUE (book_id, chapter_index, page_number, normalized_word)
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     )
                     """
                 )
@@ -553,33 +622,21 @@ def ensure_new_words_table() -> bool:
                 cur.execute(
                     """
                     ALTER TABLE new_words
-                    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT ''
+                    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS note_replies JSONB NOT NULL DEFAULT '[]'::jsonb
                     """
                 )
                 cur.execute(
                     """
-                    DO $$
-                    BEGIN
-                        IF EXISTS (
-                            SELECT 1
-                            FROM pg_constraint
-                            WHERE conname = 'new_words_book_id_chapter_index_normalized_word_key'
-                        ) THEN
-                            ALTER TABLE new_words
-                            DROP CONSTRAINT new_words_book_id_chapter_index_normalized_word_key;
-                        END IF;
-
-                        IF NOT EXISTS (
-                            SELECT 1
-                            FROM pg_constraint
-                            WHERE conname = 'new_words_book_id_chapter_index_page_number_normalized_word_key'
-                        ) THEN
-                            ALTER TABLE new_words
-                            ADD CONSTRAINT new_words_book_id_chapter_index_page_number_normalized_word_key
-                            UNIQUE (book_id, chapter_index, page_number, normalized_word);
-                        END IF;
-                    END
-                    $$;
+                    ALTER TABLE new_words
+                    DROP CONSTRAINT IF EXISTS new_words_book_id_chapter_index_normalized_word_key,
+                    DROP CONSTRAINT IF EXISTS new_words_book_id_chapter_index_page_number_normalized_word_key
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS new_words_location_idx
+                    ON new_words (book_id, chapter_index, page_number)
                     """
                 )
             conn.commit()
@@ -612,6 +669,13 @@ def ensure_ai_notes_table() -> bool:
                         selection_anchor JSONB,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     )
+                    """
+                )
+                cur.execute(
+                    """
+                    ALTER TABLE ai_notes
+                    ADD COLUMN IF NOT EXISTS context TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS follow_ups JSONB NOT NULL DEFAULT '[]'::jsonb
                     """
                 )
                 cur.execute(
@@ -664,7 +728,7 @@ def ensure_concepts_table() -> bool:
         return False
 
 
-def answer_ai_note_question(selected_text: str, question: str, context: str) -> str:
+def answer_ai_note_question(selected_text: str, question: str, context: str, history=()) -> str:
     if not openai_client:
         return ""
 
@@ -672,15 +736,19 @@ def answer_ai_note_question(selected_text: str, question: str, context: str) -> 
     if context:
         parts.append(f"Surrounding context:\n{context}")
     parts.append(f"Selected passage:\n{selected_text}")
+    messages = [{"role": "system", "content": AI_NOTE_SYSTEM_PROMPT}]
+    for turn in history:
+        parts.append(f"Question:\n{turn['question']}")
+        messages.append({"role": "user", "content": "\n\n".join(parts)})
+        messages.append({"role": "assistant", "content": turn["answer"]})
+        parts = []
     parts.append(f"Question:\n{question}")
+    messages.append({"role": "user", "content": "\n\n".join(parts)})
 
     try:
         response = openai_client.responses.create(
             model=TRANSLATION_MODEL,
-            input=[
-                {"role": "system", "content": AI_NOTE_SYSTEM_PROMPT},
-                {"role": "user", "content": "\n\n".join(parts)},
-            ],
+            input=messages,
             text={"format": {"type": "text"}},
         )
     except OpenAIError as exc:
@@ -700,6 +768,7 @@ def ai_note_json(row) -> dict:
         "answer": row[5],
         "selection_anchor": row[6],
         "created_at": row[7].isoformat(),
+        "follow_ups": row[8],
     }
 
 
@@ -787,7 +856,7 @@ def stage_uploaded_book(upload: UploadFile) -> tuple[str, str]:
                 if total_size > MAX_UPLOAD_SIZE_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"File is too large. Maximum size is {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB.",
+                        detail=f"File is too large. Maximum size is {MAX_UPLOAD_SIZE_MB} MB.",
                     )
                 temp_file.write(chunk)
         with open(temp_book_path, "rb") as staged_file:
@@ -1070,6 +1139,16 @@ def startup() -> None:
     ensure_ai_notes_table()
     ensure_concepts_table()
 
+
+@app.get("/healthz")
+def health_check():
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=3) as conn:
+            conn.execute("SELECT 1")
+    except psycopg.Error:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok"}
+
 @lru_cache(maxsize=10)
 def load_book_cached(folder_name: str) -> Optional[Book]:
     """
@@ -1106,7 +1185,9 @@ async def library_view(request: Request):
             "format": book_format(book),
         })
 
-    return templates.TemplateResponse("library.html", {"request": request, "books": books})
+    return templates.TemplateResponse("library.html", {
+        "request": request, "books": books, "max_upload_mb": MAX_UPLOAD_SIZE_MB,
+    })
 
 
 @app.post("/api/books/upload")
@@ -1167,7 +1248,7 @@ async def delete_book(book_id: str = Form(...)):
     return RedirectResponse(url="/", status_code=303)
 
 @app.get("/read/{book_id}", response_class=HTMLResponse)
-async def read_book(request: Request, book_id: str):
+def read_book(request: Request, book_id: str):
     safe_book_id = os.path.basename(book_id)
     book = load_book_cached(safe_book_id)
     if not book:
@@ -1185,6 +1266,7 @@ async def read_book(request: Request, book_id: str):
 
     current_page = max(1, min(current_page, len(paginated["pages"])))
     page_data = paginated["pages"][current_page - 1]
+    format_name = book_format(book)
     prev_page = current_page - 1 if current_page > 1 else None
     next_page = current_page + 1 if current_page < len(paginated["pages"]) else None
 
@@ -1194,7 +1276,7 @@ async def read_book(request: Request, book_id: str):
         "book_id": safe_book_id,
         "current_page": current_page,
         "total_pages": len(paginated["pages"]),
-        "current_page_html": page_html_for_book(
+        "current_page_html": "" if format_name == "pdf" else page_html_for_book(
             page_data["html"],
             safe_book_id,
             paginated["first_page_for_href"],
@@ -1203,7 +1285,7 @@ async def read_book(request: Request, book_id: str):
         "prev_page": prev_page,
         "next_page": next_page,
         "toc_page_map": paginated["first_page_for_href"],
-        "book_format": book_format(book),
+        "book_format": format_name,
     })
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Pragma"] = "no-cache"
@@ -1246,7 +1328,7 @@ async def redirect_legacy_chapter_route(request: Request, book_id: str, chapter_
 
 
 @app.get("/api/new-words/{book_id}/{chapter_index}")
-async def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] = None):
+def list_new_words(book_id: str, chapter_index: int, page_number: Optional[int] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1257,7 +1339,7 @@ async def list_new_words(book_id: str, chapter_index: int, page_number: Optional
             if page_number is not None:
                 cur.execute(
                     """
-                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor
+                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor, id
                     FROM new_words
                     WHERE book_id = %s AND chapter_index = %s AND page_number = %s
                     ORDER BY created_at ASC, id ASC
@@ -1267,7 +1349,7 @@ async def list_new_words(book_id: str, chapter_index: int, page_number: Optional
             else:
                 cur.execute(
                     """
-                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor
+                    SELECT word, page_number, times, sentence, ai_explanation, memorized, selection_anchor, id
                     FROM new_words
                     WHERE book_id = %s AND chapter_index = %s
                     ORDER BY created_at ASC, id ASC
@@ -1288,6 +1370,7 @@ async def list_new_words(book_id: str, chapter_index: int, page_number: Optional
                 "ai_explanation": row[4],
                 "memorized": row[5],
                 "selection_anchor": row[6],
+                "id": row[7],
             }
             for row in rows
         ],
@@ -1369,18 +1452,6 @@ async def create_new_word(payload: NewWordCreate, background_tasks: BackgroundTa
                     location_label, selection_anchor
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
-                ON CONFLICT (book_id, chapter_index, page_number, normalized_word)
-                DO UPDATE SET
-                    word = EXCLUDED.word,
-                    page_number = EXCLUDED.page_number,
-                    sentence = EXCLUDED.sentence,
-                    document_format = EXCLUDED.document_format,
-                    location_label = EXCLUDED.location_label,
-                    selection_anchor = COALESCE(EXCLUDED.selection_anchor, new_words.selection_anchor),
-                    ai_explanation = CASE
-                        WHEN EXCLUDED.ai_explanation <> '' THEN EXCLUDED.ai_explanation
-                        ELSE new_words.ai_explanation
-                    END
                 RETURNING id, word, page_number, times, sentence, ai_explanation, memorized, created_at
                 """,
                 (
@@ -1403,10 +1474,7 @@ async def create_new_word(payload: NewWordCreate, background_tasks: BackgroundTa
     if should_generate_ai_explanation and not row[5]:
         background_tasks.add_task(
             populate_ai_explanation,
-            safe_book_id,
-            payload.chapter_index,
-            payload.page_number,
-            normalized_word,
+            row[0],
             payload.word.strip(),
             sentence,
         )
@@ -1434,7 +1502,7 @@ def list_ai_notes(book_id: str, chapter_index: int, page_number: Optional[int] =
 
     safe_book_id = os.path.basename(book_id)
     query = """
-        SELECT id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+        SELECT id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at, follow_ups
         FROM ai_notes
         WHERE book_id = %s AND chapter_index = %s
     """
@@ -1488,10 +1556,10 @@ def create_ai_note(payload: AiNoteCreate):
             cur.execute(
                 """
                 INSERT INTO ai_notes (
-                    book_id, chapter_index, page_number, selected_text, question, answer, selection_anchor
+                    book_id, chapter_index, page_number, selected_text, question, answer, selection_anchor, context
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
-                RETURNING id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                RETURNING id, chapter_index, page_number, selected_text, question, answer, selection_anchor, created_at, follow_ups
                 """,
                 (
                     safe_book_id,
@@ -1501,12 +1569,47 @@ def create_ai_note(payload: AiNoteCreate):
                     question,
                     answer,
                     json.dumps(payload.selection_anchor) if payload.selection_anchor else None,
+                    context,
                 ),
             )
             row = cur.fetchone()
         conn.commit()
 
     return ai_note_json(row)
+
+
+@app.post("/api/ai-notes/{note_id}/follow-up")
+def follow_up_ai_note(note_id: int, payload: AiNoteFollowUp):
+    question = payload.question.strip()
+    if not question or len(question) > AI_NOTE_MAX_QUESTION:
+        raise HTTPException(400, f"Enter a question of up to {AI_NOTE_MAX_QUESTION} characters.")
+    if not ensure_ai_notes_table() or not openai_client:
+        raise HTTPException(503, "AI notes are unavailable.")
+
+    with get_db_connection() as conn:
+        row = conn.execute("""
+            SELECT selected_text, context, question, answer, follow_ups
+            FROM ai_notes WHERE id = %s
+        """, (note_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "AI note not found.")
+
+    passage, context, original_question, original_answer, turns = row
+    history = [{"question": original_question, "answer": original_answer}, *turns]
+    answer = answer_ai_note_question(passage, question, context, history)
+    if not answer:
+        raise HTTPException(502, "The AI could not answer right now. Please try again.")
+
+    # Avoid holding a database lock while waiting for the model.
+    with get_db_connection() as conn:
+        updated = conn.execute("""
+            UPDATE ai_notes SET follow_ups = follow_ups || %s::jsonb
+            WHERE id = %s AND jsonb_array_length(follow_ups) = %s
+            RETURNING follow_ups
+        """, (json.dumps([{"question": question, "answer": answer}]), note_id, len(turns))).fetchone()
+        if not updated:
+            raise HTTPException(409, "This note changed. Reload the page and try again.")
+    return {"follow_ups": updated[0]}
 
 
 @app.delete("/api/ai-notes/{note_id}")
@@ -1625,7 +1728,7 @@ def concept_review(request: Request):
 
 
 @app.get("/vocabulary", response_class=HTMLResponse)
-async def vocabulary_view(request: Request, book_id: Optional[str] = None):
+def vocabulary_view(request: Request, book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1640,7 +1743,7 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
             if safe_book_id:
                 cur.execute(
                     """
-                    SELECT id, book_id, chapter_index, page_number, times, word, sentence, ai_explanation, memorized, created_at
+                    SELECT book_id, chapter_index, word
                     FROM new_words
                     WHERE book_id = %s
                     ORDER BY memorized ASC, created_at DESC, id DESC
@@ -1650,19 +1753,19 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
             else:
                 cur.execute(
                     """
-                    SELECT id, book_id, chapter_index, page_number, times, word, sentence, ai_explanation, memorized, created_at
+                    SELECT book_id, chapter_index, word
                     FROM new_words
                     ORDER BY memorized ASC, created_at DESC, id DESC
                     """
                 )
             rows = cur.fetchall()
 
-    words = [row[5] for row in rows]
+    words = [word for _, _, word in rows]
     chapter_counts: list[dict[str, object]] = []
     chapter_totals: dict[tuple[str, int], int] = {}
 
-    for row in rows:
-        key = (row[1], row[2])
+    for row_book_id, chapter_index, _ in rows:
+        key = (row_book_id, chapter_index)
         chapter_totals[key] = chapter_totals.get(key, 0) + 1
 
     for (row_book_id, chapter_index), count in sorted(
@@ -1705,8 +1808,53 @@ async def vocabulary_view(request: Request, book_id: Optional[str] = None):
     })
 
 
+def flashcard_order(reverse: bool) -> str:
+    # Reverse every tie-breaker, including PostgreSQL's default NULL placement.
+    direction = "DESC" if reverse else "ASC"
+    return ", ".join(f"{field} {direction}" for field in (
+        "book_id", "chapter_index", "page_number", "selection_anchor -> 'start_offset'",
+        "created_at", "id",
+    ))
+
+
+@app.get("/api/vocabulary/locate")
+def locate_flashcard(query: str, book_id: Optional[str] = None, reverse: bool = False):
+    term = normalize_word(query)
+    if not term:
+        raise HTTPException(400, "Enter a card number, word, or phrase.")
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable.")
+    where = "WHERE book_id = %s" if book_id else ""
+    params = (os.path.basename(book_id),) if book_id else ()
+    with get_db_connection() as conn:
+        if term.isdecimal():
+            total = conn.execute(f"SELECT COUNT(*) FROM new_words {where}", params).fetchone()[0]
+            position = int(term) if len(term) <= 18 else 0
+            if not 1 <= position <= total:
+                raise HTTPException(400, f"Enter a card number from 1 to {total}.")
+        else:
+            # Rank the whole deck before filtering so a match keeps its card number.
+            position = conn.execute(f"""
+                SELECT MIN(position) FROM (
+                    SELECT normalized_word, ROW_NUMBER() OVER (ORDER BY {flashcard_order(reverse)}) AS position
+                    FROM new_words {where}
+                ) AS deck WHERE normalized_word = %s
+            """, (*params, term)).fetchone()[0]
+            if position is None:
+                raise HTTPException(404, "No exact match in this deck.")
+    batch, index = divmod(position - 1, FLASHCARD_BATCH_SIZE)
+    return {"batch": batch + 1, "index": index}
+
+
 @app.get("/vocabulary/flashcards", response_class=HTMLResponse)
-async def vocabulary_flashcards_view(request: Request, book_id: Optional[str] = None):
+def vocabulary_flashcards_view(
+    request: Request,
+    book_id: Optional[str] = None,
+    batch: int = 1,
+    last: bool = False,
+    index: int = 0,
+    reverse: bool = False,
+):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1716,95 +1864,295 @@ async def vocabulary_flashcards_view(request: Request, book_id: Optional[str] = 
     if safe_book_id and safe_book_id not in books_index:
         raise HTTPException(status_code=404, detail="Book not found")
 
+    where = "WHERE book_id = %s" if safe_book_id else ""
+    params = (safe_book_id,) if safe_book_id else ()
     with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            if safe_book_id:
-                cur.execute(
-                    """
-                    SELECT id, book_id, chapter_index, page_number, word, sentence, ai_explanation, memorized, note, created_at
-                    FROM new_words
-                    WHERE book_id = %s
-                    ORDER BY memorized ASC, created_at DESC, id DESC
-                    """,
-                    (safe_book_id,),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT id, book_id, chapter_index, page_number, word, sentence, ai_explanation, memorized, note, created_at
-                    FROM new_words
-                    ORDER BY memorized ASC, created_at DESC, id DESC
-                    """
-                )
-            rows = cur.fetchall()
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        total_count, memorized_count = conn.execute(
+            f"SELECT COUNT(*), COUNT(*) FILTER (WHERE memorized) FROM new_words {where}",
+            params,
+        ).fetchone()
+        last_batch = max(1, (total_count + FLASHCARD_BATCH_SIZE - 1) // FLASHCARD_BATCH_SIZE)
+        batch = min(max(batch, 1), last_batch)
+        batch_offset = (batch - 1) * FLASHCARD_BATCH_SIZE
+        rows = conn.execute(
+            f"""
+            SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note, note_replies
+            FROM new_words
+            {where}
+            ORDER BY {flashcard_order(reverse)}
+            LIMIT %s OFFSET %s
+            """,
+            (*params, FLASHCARD_BATCH_SIZE, batch_offset),
+        ).fetchall()
 
-    books_by_id = {row[1]: load_book_cached(row[1]) for row in rows}
+    def batch_url(number: int, open_last: bool = False) -> str:
+        query = {"batch": str(number)}
+        if reverse:
+            query["reverse"] = "true"
+        if safe_book_id:
+            query["book_id"] = safe_book_id
+        if open_last:
+            query["last"] = "true"
+        return "/vocabulary/flashcards?" + urlencode(query)
+
+    books_by_id = {key: load_book_cached(key) for key in {row[1] for row in rows}}
     flashcards = []
-    for row in rows:
-        row_book = books_by_id.get(row[1])
+    replies_by_id = {}
+    for word_id, row_book_id, chapter_index, word, sentence, explanation, memorized, note, replies in rows:
+        if replies:
+            replies_by_id[str(word_id)] = replies
+        row_book = books_by_id.get(row_book_id)
         flashcards.append({
-            "id": row[0],
-            "book_id": row[1],
-            "chapter_index": row[2],
-            "chapter_number": chapter_display_number(row_book, row[2]) if row_book else row[2] + 1,
-            "location_label": location_label(row_book, row[2]),
-            "page_number": row[3],
-            "word": row[4],
-            "sentence": row[5],
-            "highlighted_sentence": highlight_word_in_sentence(row[5], row[4]),
-            "ai_explanation": row[6],
-            "pronunciation": extract_pronunciation(row[6]),
-            "context_meaning": extract_context_meaning(row[6]),
-            "examples": extract_examples(row[6]),
-            "memorized": row[7],
-            "note": row[8],
-            "created_at": row[9],
-            "book_title": books_index.get(row[1], {}).get("title", row[1]),
+            "id": word_id,
+            "location_label": location_label(row_book, chapter_index),
+            "word": word,
+            "highlighted_sentence": highlight_word_in_sentence(sentence, word),
+            **flashcard_back_fields(explanation),
+            "memorized": memorized,
+            "note": note,
+            "book_title": books_index.get(row_book_id, {}).get("title", row_book_id),
         })
 
     notes_by_id = {str(entry["id"]): entry["note"] for entry in flashcards}
+    last_index = max(0, len(flashcards) - 1)
 
     return templates.TemplateResponse("flashcards.html", {
         "request": request,
         "flashcards": flashcards,
         "book_id": safe_book_id,
         "book_title": books_index.get(safe_book_id, {}).get("title") if safe_book_id else None,
-        "memorized_count": sum(1 for row in flashcards if row["memorized"]),
-        "total_count": len(flashcards),
+        "memorized_count": memorized_count,
+        "total_count": total_count,
         "notes_by_id": notes_by_id,
+        "replies_by_id": replies_by_id,
+        "batch_offset": batch_offset,
+        "current_batch": batch,
+        "reverse": reverse,
+        "active_index": last_index if last else min(max(index, 0), last_index),
+        "previous_batch_url": batch_url(batch - 1, open_last=True) if batch > 1 else None,
+        "next_batch_url": batch_url(batch + 1) if batch < last_batch else None,
     })
 
 
-@app.post("/api/vocabulary/{word_id}/note")
-async def update_vocabulary_note(word_id: int, payload: VocabularyNoteUpdate):
-    if not ensure_new_words_table():
-        raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
+def flashcard_back_fields(explanation: str) -> dict:
+    return {
+        "pronunciation": extract_pronunciation(explanation),
+        "context_meaning": extract_context_meaning(explanation),
+        "dictionary_meaning": extract_dictionary_meaning(explanation),
+        "examples": extract_examples(explanation),
+        "visual_association": extract_visual_association(explanation),
+        "association_why": extract_association_why(explanation),
+    }
 
-    note = payload.note.replace("\r\n", "\n").replace("\r", "\n")
-    if len(note) > 20_000:
-        raise HTTPException(status_code=400, detail="Note is too long")
+
+@app.get("/api/vocabulary/{word_id}/back", response_class=HTMLResponse)
+def vocabulary_card_back(request: Request, word_id: int):
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable")
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT ai_explanation FROM new_words WHERE id = %s", (word_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Card not found.")
+    return templates.TemplateResponse(
+        request=request,
+        name="flashcard_back.html",
+        context={"entry": {"id": word_id, **flashcard_back_fields(row[0])}},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def load_flashcard_section_source(word_id: int) -> tuple[str, str, str]:
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable")
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT word, sentence, ai_explanation FROM new_words WHERE id = %s", (word_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Card not found.")
+    return row
+
+
+def request_flashcard_text(word: str, sentence: str, explanation: str, instructions: str,
+                           *, scene: str = "", fields: tuple[str, ...] = ()) -> dict:
+    if not explanation:
+        raise HTTPException(409, "Wait for the initial explanation to finish.")
+    if not openai_client:
+        raise HTTPException(503, "AI generation is unavailable.")
+    prompt = (
+        f"Word or phrase: {word}\nSentence: {sentence}\n"
+        f"Context meaning: {extract_context_meaning(explanation)}"
+    )
+    if scene:
+        prompt += f"\nSaved scene: {scene}"
+    output_format = {"type": "text"}
+    if fields:
+        output_format = {
+            "type": "json_schema", "name": "visual_association", "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {key: {"type": "string"} for key in fields},
+                "required": list(fields),
+                "additionalProperties": False,
+            },
+        }
+    try:
+        response = openai_client.responses.create(
+            model=TRANSLATION_MODEL, instructions=instructions, input=prompt,
+            text={"format": output_format},
+        )
+    except OpenAIError as exc:
+        raise HTTPException(502, "Could not generate this section.") from exc
+    raw = (response.output_text or "").strip()
+    if not fields:
+        if not raw:
+            raise HTTPException(502, "No definition returned.")
+        return {"dictionary_meaning": " ".join(raw.split())}
+    try:
+        result = json.loads(raw)
+        if not isinstance(result, dict) or not all(
+            isinstance(result.get(k), str) and result[k].strip() for k in fields
+        ):
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(502, "Incomplete visual association. Please retry.") from exc
+    return {key: " ".join(result[key].split()) for key in fields}
+
+
+@app.post("/api/vocabulary/{word_id}/dictionary")
+def add_dictionary_meaning(word_id: int):
+    word, sentence, explanation = load_flashcard_section_source(word_id)
+    existing = extract_dictionary_meaning(explanation)
+    if existing:
+        return {"dictionary_meaning": existing}
+    result = request_flashcard_text(
+        word, sentence, explanation, DICTIONARY_INSTRUCTION + "Return only the definition as plain text."
+    )
+    save_flashcard_section(word_id, explanation, "Dictionary meaning", result["dictionary_meaning"])
+    return result
+
+
+@app.post("/api/vocabulary/{word_id}/visual-association")
+def add_visual_association(word_id: int):
+    word, sentence, explanation = load_flashcard_section_source(word_id)
+    scene = extract_visual_association(explanation)
+    why = extract_association_why(explanation)
+    if scene and why:
+        return {"visual_association": scene, "association_why": why}
+    if scene:
+        instructions = (
+            "Explain the exact saved scene. If it is misleading, identify the mismatch honestly "
+            "and point out what the learner should focus on instead. "
+        )
+        fields = ("association_why",)
+    else:
+        instructions = "For visual_association, " + VISUAL_ASSOCIATION_INSTRUCTION
+        fields = ("visual_association", "association_why")
+    result = request_flashcard_text(
+        word, sentence, explanation,
+        instructions + "For association_why, " + ASSOCIATION_WHY_INSTRUCTION,
+        scene=scene, fields=fields,
+    )
+    if scene:
+        result["visual_association"] = scene
+    save_flashcard_section(
+        word_id, explanation, "Visual association", result["visual_association"], result["association_why"]
+    )
+    return result
+
+
+def save_flashcard_section(word_id: int, explanation: str, heading: str, meaning: str, why: str = "") -> None:
+    soup = BeautifulSoup(explanation, "html.parser")
+    for title in soup.select(".meaning-block .meaning-title"):
+        if title.get_text(strip=True).casefold() == heading.casefold():
+            title.find_parent(class_="meaning-block").decompose()
+    block = soup.new_tag("div", attrs={"class": "meaning-block"})
+    parts = [("meaning-title", heading), ("meaning-text", meaning)]
+    if why:
+        parts.append(("association-why", why))
+    for name, value in parts:
+        child = soup.new_tag("div", attrs={"class": name})
+        child.string = value
+        block.append(child)
+    following = {"examples", "visual association"} if heading == "Dictionary meaning" else set()
+    anchor = next((t.find_parent(class_="meaning-block") for t in soup.select(".meaning-title")
+                   if t.get_text(strip=True).casefold() in following), None)
+    if anchor:
+        anchor.insert_before(block)
+    else:
+        soup.append(block)
+    with get_db_connection() as conn:
+        updated = conn.execute(
+            "UPDATE new_words SET ai_explanation = %s WHERE id = %s AND ai_explanation = %s",
+            (str(soup), word_id, explanation),
+        )
+        if not updated.rowcount:
+            raise HTTPException(409, "Card changed. Reload the page.")
+
+
+@app.post("/api/vocabulary/{word_id}/reply")
+def reply_to_vocabulary_note(word_id: int, payload: VocabularyNoteUpdate):
+    message = payload.note.strip()
+    if not message or len(message) > 20_000:
+        raise HTTPException(400, "Enter a note or question of up to 20,000 characters.")
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable.")
+    if not openai_client:
+        raise HTTPException(503, "AI replies need an OpenAI API key.")
 
     with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE new_words
-                SET note = %s
-                WHERE id = %s
-                RETURNING id
-                """,
-                (note, word_id),
-            )
-            updated = cur.fetchone()
-        conn.commit()
+        row = conn.execute("""
+            SELECT word, sentence, ai_explanation, note_replies
+            FROM new_words WHERE id = %s
+        """, (word_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Flashcard not found.")
+    word, sentence, explanation, replies = row
+    messages = [{
+        "role": "user",
+        "content": (f"Flashcard: {word}\nSource sentence: {sentence}\n"
+                    f"Context meaning: {extract_context_meaning(explanation)}"),
+    }]
+    for turn in replies[-5:]:
+        messages.append({"role": "user", "content": turn["question"]})
+        messages.append({"role": "assistant", "content": turn["answer"]})
+    messages.append({"role": "user", "content": message})
+    try:
+        response = openai_client.responses.create(
+            model=TRANSLATION_MODEL,
+            instructions=(
+                "You are a vocabulary tutor. Reply to the learner's latest note or question, "
+                "using the flashcard as reference. If they try an example sentence, explain "
+                "whether the usage is natural and offer a correction if needed. If they share "
+                "a thought, engage with it and connect it to the word's meaning. Answer in the "
+                "learner's language in two to five short sentences of plain text."
+            ),
+            input=messages,
+        )
+    except OpenAIError as exc:
+        raise HTTPException(502, "AI could not reply. Please try again.") from exc
+    answer = (response.output_text or "").strip()
+    if not answer:
+        raise HTTPException(502, "AI returned an empty reply. Please try again.")
 
-    if not updated:
-        raise HTTPException(status_code=404, detail="Vocabulary entry not found")
-    return {"ok": True, "word_id": word_id, "note": note}
+    # Append to the conversation independently of the learner's autosaved note.
+    turn = {"question": message, "answer": answer}
+    with get_db_connection() as conn:
+        updated = conn.execute("""
+            UPDATE new_words SET note_replies = note_replies || %s::jsonb
+            WHERE id = %s AND jsonb_array_length(note_replies) = %s
+            RETURNING note_replies
+        """, (json.dumps([turn]), word_id, len(replies))).fetchone()
+        if not updated:
+            raise HTTPException(409, "This card changed. Reload to see the latest conversation.")
+    return {"replies": updated[0]}
 
 
 @app.get("/vocabulary/export", response_class=HTMLResponse)
-async def export_vocabulary_view(request: Request, book_id: Optional[str] = None):
+def export_vocabulary_view(request: Request, book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1864,7 +2212,7 @@ async def export_vocabulary_view(request: Request, book_id: Optional[str] = None
 
 
 @app.get("/vocabulary/export/download")
-async def export_vocabulary_download(book_id: Optional[str] = None):
+def export_vocabulary_download(book_id: Optional[str] = None):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1901,7 +2249,7 @@ async def export_vocabulary_download(book_id: Optional[str] = None):
 
 
 @app.get("/vocabulary/export/chapter")
-async def export_vocabulary_chapter(book_id: str, chapter_index: int):
+def export_vocabulary_chapter(book_id: str, chapter_index: int):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1963,11 +2311,8 @@ async def toggle_vocabulary_word(
     return RedirectResponse(url=return_to, status_code=303)
 
 
-@app.post("/vocabulary/delete")
-async def delete_vocabulary_word(
-    word_id: int = Form(...),
-    return_to: str = Form("/vocabulary"),
-):
+@app.delete("/api/vocabulary/{word_id}", status_code=204)
+def delete_vocabulary_card(word_id: int):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
 
@@ -1982,6 +2327,13 @@ async def delete_vocabulary_word(
             )
         conn.commit()
 
+
+@app.post("/vocabulary/delete")
+def delete_vocabulary_word(
+    word_id: int = Form(...),
+    return_to: str = Form("/vocabulary"),
+):
+    delete_vocabulary_card(word_id)
     return RedirectResponse(url=return_to, status_code=303)
 
 

@@ -47,6 +47,27 @@
     const startOffset = anchor?.start_offset;
     const endOffset = anchor?.end_offset;
     const structuralBoundaries = new Set(boundaryOffsets);
+    // PDF.js represents line breaks with <br>, which contributes no text offsets.
+    // Search with those spaces restored, then map the match back to the DOM.
+    if (expected.includes(" ") && structuralBoundaries.size) {
+      const breaks = [...structuralBoundaries]
+        .filter(i => i > 0 && i < source.length && !/\s/.test(source[i - 1] + source[i]))
+        .sort((a, b) => a - b);
+      if (breaks.length) {
+        const edges = [0, ...breaks, source.length];
+        const spaced = breaks.concat(source.length)
+          .map((end, i) => source.slice(edges[i], end)).join(" ");
+        const adjusted = Number.isInteger(startOffset) && Number.isInteger(endOffset) ? {
+          start_offset: startOffset + breaks.filter(i => i <= startOffset).length,
+          end_offset: endOffset + breaks.filter(i => i < endOffset).length,
+        } : null;
+        const match = resolveWordOccurrence(spaced, word, adjusted);
+        if (match) {
+          const raw = offset => offset - breaks.filter((i, n) => i + n < offset).length;
+          return { startOffset: raw(match.startOffset), endOffset: raw(match.endOffset) };
+        }
+      }
+    }
     const isWordCharacter = (character) => /[\p{L}\p{N}_]/u.test(character || "");
     const hasStartBoundary = (offset) => (
       offset === 0
@@ -139,6 +160,14 @@
     } catch {
       return null;
     }
+  }
+
+  function pdfDragLineY(firstRun, y) {
+    // A small vertical wobble during a horizontal drag can otherwise select a
+    // whole extra line. Scale the tolerance with the rendered text at any zoom.
+    const middle = (firstRun.top + firstRun.bottom) / 2;
+    const tolerance = (firstRun.bottom - firstRun.top) * 0.72;
+    return Math.abs(y - middle) <= tolerance ? middle : y;
   }
 
   function pdfColumnGutter(rects, pageWidth) {
@@ -247,17 +276,31 @@
     return null;
   }
 
-  function reserveUnsavedWords(words, keyForWord, savedKeys, pendingKeys) {
-    const reservations = [];
-    for (const word of words) {
-      const key = keyForWord(word);
-      if (savedKeys.has(key) || pendingKeys.has(key)) {
-        continue;
-      }
-      pendingKeys.add(key);
-      reservations.push({ word, key });
+  // A single highlighted occurrence can have several independently saved cards.
+  class SavedWordEntries {
+    constructor() {
+      this.byLocation = new Map();
     }
-    return reservations;
+
+    set(key, entry) {
+      if (!this.byLocation.has(key)) this.byLocation.set(key, new Map());
+      this.byLocation.get(key).set(entry.id, entry);
+    }
+
+    get(key) {
+      let newest;
+      for (const entry of this.byLocation.get(key)?.values() || []) {
+        if (!newest || entry.id > newest.id) newest = entry;
+      }
+      return newest;
+    }
+
+    delete(key, id) {
+      const cards = this.byLocation.get(key);
+      if (!cards) return;
+      cards.delete(id);
+      if (!cards.size) this.byLocation.delete(key);
+    }
   }
 
   function contextMeaningFromFragment(fragment) {
@@ -286,6 +329,14 @@
     return null;
   }
 
+  function removeSavedWordHighlights(scope, key) {
+    scope.querySelectorAll(".saved-word").forEach(mark => {
+      if (mark.dataset.key !== key) return;
+      if (mark.classList.contains("pdf-highlight")) mark.remove();
+      else mark.replaceWith(...mark.childNodes);
+    });
+  }
+
   function makeSavedWordInteractive(element, word) {
     element.tabIndex = 0;
     element.setAttribute("role", "button");
@@ -309,13 +360,15 @@
     contextMeaningFromFragment,
     parseVocabularySelection,
     pdfColumnGutter,
+    pdfDragLineY,
     readBookmark,
     resolveTextOccurrence,
-    reserveUnsavedWords,
+    SavedWordEntries,
     resolveWordOccurrence,
     savedWordAtPoint,
     sentenceForOffset,
     makeSavedWordInteractive,
+    removeSavedWordHighlights,
     setTooltipVisible,
     textOffsetForPoint,
     textPointAtOffset,

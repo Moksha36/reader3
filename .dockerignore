@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!uv.lock
+!server.py
+!reader3.py
+!pdf_processor.py
+!templates/
+!templates/**
+!static/
+!static/**

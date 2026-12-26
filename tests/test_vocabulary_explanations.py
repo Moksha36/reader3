@@ -1,7 +1,9 @@
 import csv
 import io
+import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch, MagicMock
 
 import server
 
@@ -20,7 +22,7 @@ LEGACY_EXPLANATION = """
 </div>
 """
 
-DETAILED_EXPLANATION = """
+PREVIOUS_EXPLANATION = """
 <div class="meaning-block">
   <div class="meaning-text">/ɪɡˈzæmpəl/</div>
 </div>
@@ -36,6 +38,27 @@ DETAILED_EXPLANATION = """
     <li>Her response provides an example of calm leadership.</li>
     <li>Use this calculation as an example when solving the next problem.</li>
   </ol>
+</div>
+"""
+
+
+DICTIONARY_BLOCK = """
+<div class="meaning-block">
+  <div class="meaning-title">Dictionary meaning</div>
+  <div class="meaning-text">Noun. A thing typical of its kind.</div>
+</div>
+"""
+WITHOUT_SCENE = PREVIOUS_EXPLANATION.replace(
+    '<div class="meaning-block">\n  <div class="meaning-title">Examples',
+    DICTIONARY_BLOCK + '<div class="meaning-block">\n  <div class="meaning-title">Examples',
+)
+SCENE = "You pick one tile from the box and hold it up to show everyone the pattern."
+WHY = "That single tile is an example because it shows the pattern shared by the whole box."
+DETAILED_EXPLANATION = WITHOUT_SCENE + f"""
+<div class="meaning-block">
+  <div class="meaning-title">Visual association</div>
+  <div class="meaning-text">{SCENE}</div>
+  <div class="association-why">{WHY}</div>
 </div>
 """
 
@@ -70,7 +93,14 @@ class VocabularyExplanationTests(unittest.TestCase):
 
         system_prompt = fake_client.responses.request["input"][0]["content"]
         self.assertEqual(result, DETAILED_EXPLANATION.strip())
-        self.assertEqual(system_prompt.count('<div class="meaning-block">'), 3)
+        self.assertEqual(system_prompt.count('<div class="meaning-block">'), 5)
+        self.assertIn(server.VISUAL_ASSOCIATION_INSTRUCTION, system_prompt)
+        self.assertIn(server.ASSOCIATION_WHY_INSTRUCTION, system_prompt)
+        self.assertIn('<div class="meaning-title">Visual association</div>', system_prompt)
+        self.assertIn("Dictionary meaning", system_prompt)
+        self.assertIn(server.DICTIONARY_INSTRUCTION, system_prompt)
+        self.assertIn("exactly one sense", system_prompt)
+        self.assertIn("matches the Context meaning", system_prompt)
         self.assertIn("Context meaning", system_prompt)
         self.assertIn("Use 2 to 4 concise sentences", system_prompt)
         self.assertIn('<div class="meaning-title">Examples</div>', system_prompt)
@@ -78,12 +108,104 @@ class VocabularyExplanationTests(unittest.TestCase):
         self.assertIn("same contextual sense", system_prompt)
         self.assertNotIn("General meaning", system_prompt)
 
+    def test_new_cards_require_a_scene_after_examples(self):
+        self.assertEqual(server.flashcard_back_fields(DETAILED_EXPLANATION)["visual_association"], SCENE)
+        self.assertEqual(server.flashcard_back_fields(WITHOUT_SCENE)["visual_association"], "")
+        self.assertFalse(server.is_valid_vocabulary_explanation(WITHOUT_SCENE))
+        self.assertFalse(server.is_valid_vocabulary_explanation(DETAILED_EXPLANATION.replace(SCENE, " ")))
+        self.assertFalse(server.is_valid_vocabulary_explanation(DETAILED_EXPLANATION.replace(WHY, " ")))
+        self.assertEqual(server.flashcard_back_fields(DETAILED_EXPLANATION)["association_why"], WHY)
+
+    def test_add_visual_association_preserves_saved_card_and_reuses_scene(self):
+        db = MagicMock()
+        conn = db.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = ("example", "An example.", WITHOUT_SCENE)
+        expected = {"visual_association": SCENE, "association_why": WHY}
+        client = FakeOpenAIClient(json.dumps(expected))
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True):
+            with patch.object(server, "openai_client", client):
+                result = server.add_visual_association(17)
+            request = client.responses.request
+            self.assertIn(server.VISUAL_ASSOCIATION_INSTRUCTION, request["instructions"])
+            self.assertIn(server.ASSOCIATION_WHY_INSTRUCTION, request["instructions"])
+            self.assertEqual(request["text"]["format"]["schema"]["required"], list(expected))
+            self.assertIn("Sentence: An example.", request["input"])
+            self.assertIn(server.extract_context_meaning(WITHOUT_SCENE), request["input"])
+            saved, word_id, original = conn.execute.call_args.args[1]
+            self.assertEqual((word_id, original), (17, WITHOUT_SCENE))
+            self.assertTrue(server.is_valid_vocabulary_explanation(saved))
+            self.assertEqual(result, expected)
+            self.assertEqual(server.flashcard_back_fields(saved), server.flashcard_back_fields(original) | result)
+            conn.execute.return_value.fetchone.return_value = ("example", "An example.", saved)
+            with patch.object(server, "openai_client", None):
+                self.assertEqual(server.add_visual_association(17), result)
+
+    def test_saved_scene_gets_an_explanation_without_changing_the_scene(self):
+        old = DETAILED_EXPLANATION.replace(f'<div class="association-why">{WHY}</div>', "")
+        client = FakeOpenAIClient(json.dumps({"association_why": WHY}))
+        with patch.object(server, "load_flashcard_section_source", return_value=("example", "An example.", old)), \
+                patch.object(server, "openai_client", client), patch.object(server, "save_flashcard_section") as save:
+            result = server.add_visual_association(17)
+        self.assertIn(SCENE, client.responses.request["input"])
+        self.assertEqual(client.responses.request["text"]["format"]["schema"]["required"], ["association_why"])
+        self.assertEqual(result, {"visual_association": SCENE, "association_why": WHY})
+        save.assert_called_once_with(17, old, "Visual association", SCENE, WHY)
+
+    def test_bad_association_response_does_not_write_a_partial_result(self):
+        with patch.object(server, "load_flashcard_section_source", return_value=("example", "An example.", WITHOUT_SCENE)), \
+                patch.object(server, "save_flashcard_section") as save:
+            for raw in ("oops", '{"visual_association":"a scene","association_why":"  "}'):
+                with patch.object(server, "openai_client", FakeOpenAIClient(raw)), self.assertRaises(server.HTTPException):
+                    server.add_visual_association(17)
+            save.assert_not_called()
+
     def test_legacy_explanation_keeps_pronunciation_and_context_available(self):
         self.assertEqual(server.extract_pronunciation(LEGACY_EXPLANATION), "/ɪɡˈzæmpəl/")
         self.assertEqual(
             server.extract_context_meaning(LEGACY_EXPLANATION),
             "A representative case used to explain an idea.",
         )
+
+    def test_definition_required_for_new_explanations_and_legacy_definitions_readable(self):
+        self.assertFalse(server.is_valid_vocabulary_explanation(PREVIOUS_EXPLANATION))
+        self.assertEqual(len(server.extract_examples(PREVIOUS_EXPLANATION)), 3)
+        empty = DETAILED_EXPLANATION.replace("Noun. A thing typical of its kind.", "")
+        self.assertFalse(server.is_valid_vocabulary_explanation(empty))
+        self.assertEqual(server.extract_dictionary_meaning(LEGACY_EXPLANATION), "A thing characteristic of its kind.")
+
+    def test_missing_definition_uses_saved_sense_for_ambiguous_word(self):
+        sentence = "She pulled the canoe onto the bank."
+        context = "Here bank refers to the land along the river."
+        explanation = f'<div class="meaning-block"><div class="meaning-title">Context meaning</div><div class="meaning-text">{context}</div></div>'
+        db = MagicMock()
+        db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (
+            "bank", sentence, explanation
+        )
+        client = FakeOpenAIClient("Noun. Land bordering a river.")
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True), \
+                patch.object(server, "openai_client", client):
+            server.add_dictionary_meaning(18)
+        request = client.responses.request
+        self.assertIn(server.DICTIONARY_INSTRUCTION, request["instructions"])
+        self.assertIn(sentence, request["input"])
+        self.assertIn(f"Context meaning: {context}", request["input"])
+
+    def test_add_definition_preserves_examples_and_reuses_saved_result(self):
+        db = MagicMock()
+        conn = db.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = ("example", "An example.", PREVIOUS_EXPLANATION)
+        client = FakeOpenAIClient("Noun. A typical instance.")
+        with patch.object(server, "get_db_connection", db), patch.object(server, "ensure_new_words_table", return_value=True):
+            with patch.object(server, "openai_client", client):
+                result = server.add_dictionary_meaning(17)
+            saved, word_id, original = conn.execute.call_args.args[1]
+            self.assertEqual((word_id, original), (17, PREVIOUS_EXPLANATION))
+            self.assertEqual(server.extract_dictionary_meaning(saved), "Noun. A typical instance.")
+            self.assertEqual(server.extract_examples(saved), server.extract_examples(original))
+            self.assertEqual(server.extract_context_meaning(saved), server.extract_context_meaning(original))
+            conn.execute.return_value.fetchone.return_value = ("example", "An example.", saved)
+            with patch.object(server, "openai_client", None):
+                self.assertEqual(server.add_dictionary_meaning(17), result)
 
     def test_examples_are_normalized_from_direct_list_items(self):
         self.assertEqual(

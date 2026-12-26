@@ -4,7 +4,17 @@ Reader 3 is a local reading app for EPUBs and PDFs. If a word trips you up in a 
 
 URL: https://54.85.201.147:8001/
 
-Check notes for instructors or TA for login info, account and password are there
+Instructors and teaching assistants can find the login details in the **Additional Notes** section of the **Website 2** submission.
+
+## Instructor reminder on the hosted site
+
+On the host running Nginx, copy `deploy/nginx/instructor.conf` and `deploy/nginx/instructor.html` into `/etc/nginx/reader3/`. Add this line inside the existing HTTPS `server` block for port 8001, alongside the protected `location /` block.
+
+```nginx
+include /etc/nginx/reader3/instructor.conf;
+```
+
+Run `sudo nginx -t` and, if it succeeds, `sudo systemctl reload nginx`. Open the assignment URL in a private window. **Continue to sign in** should open the existing browser login prompt.
 
 ## Run it locally
 
@@ -47,9 +57,9 @@ The first run starts with an empty library. Docker keeps uploaded books and Post
 
 ## Read and study
 
-Open the [local library](http://127.0.0.1:8123/), click **Add Books**, and upload an EPUB or PDF. Click the book title to start reading. Scroll through a PDF or use the left and right arrow keys to move through an EPUB.
+Open the [local library](http://127.0.0.1:8123/), click **Add Books**, and upload an EPUB or PDF up to 250 MB. Click the book title to start reading. Scroll through a PDF or use the left and right arrow keys to move through an EPUB.
 
 - **Bookmark your spot.** Select a line and click **Bookmark**. Each book keeps one bookmark in your browser. Bookmark a new line to replace it, or click **Bookmark** with nothing selected to jump back.
-- **Practice vocabulary.** Select a word or phrase and click **New Words**. Open **Flashcards** to quiz yourself, flip a card, and mark it **Again** or **Remembered**. Use **Export CSV** if you want a copy of your vocabulary.
+- **Practice vocabulary.** Select a word or phrase and click **New Words**. Open **Flashcards** to quiz yourself, flip a card, and mark it **Again** or **Remembered**. Search by card number or exact wording. The card back includes a visual association and an explanation of how it fits the passage. On older cards, choose **Generate visual association** or **Explain this association** to add what’s missing. Use **Export CSV** if you want a copy of your vocabulary.
 - **Save a concept.** Highlight a definition or passage and click **Save Concept**. Open **Concept Review** to find saved passages from all your books and jump back to the source.
-- **Ask about a passage.** Highlight it and click **AI Note**. Type a question or leave it blank for a general explanation. Click **Review** on the finished note to keep the answer alongside your saved concepts.
+- **Ask about a passage.** Highlight it and click **Explanation** or press **E**. Type a question or leave it blank for a general explanation, then press **Enter**. Use **Follow up** to continue the conversation. Click **Review** on the finished note to keep the answer alongside your saved concepts.
