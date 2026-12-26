@@ -1,0 +1,22 @@
+#!/bin/sh
+# Install a local copy in .git/hooks/post-commit to opt in for this checkout.
+set -eu
+
+[ "${READER3_SKIP_PUSH:-}" != 1 ] || exit 0
+expected=$(git config --local --get reader3.syncRemote) || exit 0
+[ -n "$expected" ] || exit 0
+ref=$(git symbolic-ref --quiet HEAD) || exit 0
+case "$ref" in
+    refs/heads/*) ;;
+    *) exit 0 ;;
+esac
+
+if [ "$(git remote get-url --push --all origin)" != "$expected" ]; then
+    echo "Reader 3 sync skipped. The origin push URL has changed." >&2
+    exit 1
+fi
+
+if ! git push --quiet origin "$ref:$ref"; then
+    echo "Reader 3 saved the commit locally. Check git status and retry git push origin ${ref#refs/heads/}." >&2
+    exit 1
+fi
