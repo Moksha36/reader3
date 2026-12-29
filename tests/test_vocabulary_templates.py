@@ -142,6 +142,14 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertEqual(old_card.select_one(".add-definition")["data-id"], "7")
         self.assertEqual(old_card.select_one(".add-association")["data-id"], "7")
 
+    def test_legacy_card_offers_dictionary_generation_alongside_general_meaning(self):
+        template = server.templates.get_template("flashcard_back.html")
+        entry = {"id": 7, **server.flashcard_back_fields(LEGACY_EXPLANATION)}
+        page = BeautifulSoup(template.render(entry=entry), "html.parser")
+        self.assertIn("A thing characteristic of its kind.", page.text)
+        self.assertEqual(page.select_one(".add-definition").text, "Generate dictionary meaning")
+        self.assertEqual(page.select_one(".add-definition")["data-id"], "7")
+
     def test_visual_association_follows_examples_and_is_plain_text(self):
         scene = "You shake someone’s hand. Their palm feels cold and sweaty."
         old = self.render_flashcards(visual_association=scene)

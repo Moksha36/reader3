@@ -342,16 +342,24 @@ def extract_association_why(ai_explanation: str) -> str:
     return extract_meaning_text(ai_explanation, "visual association", ".association-why")
 
 
-def extract_dictionary_meaning(ai_explanation: str) -> str:
+def extract_definitions(ai_explanation: str) -> dict[str, str]:
+    # General meanings can cover multiple senses unrelated to the saved sentence.
+    definitions = {"dictionary_meaning": "", "general_meaning": ""}
     soup = BeautifulSoup(ai_explanation or "", "html.parser")
     for block in soup.select(".meaning-block"):
         title = block.select_one(".meaning-title")
-        if not title or title.get_text(strip=True).casefold() not in {"dictionary meaning", "general meaning"}:
+        if not title:
             continue
-        # Older cards stored general definitions as list items.
+        key = "_".join(title.get_text(" ", strip=True).casefold().split())
+        if key not in definitions or definitions[key]:
+            continue
         parts = block.select("li") or block.select(".meaning-text")
-        return "\n".join(" ".join(part.stripped_strings) for part in parts).strip()
-    return ""
+        definitions[key] = "\n".join(" ".join(part.stripped_strings) for part in parts).strip()
+    return definitions
+
+
+def extract_dictionary_meaning(ai_explanation: str) -> str:
+    return extract_definitions(ai_explanation)["dictionary_meaning"]
 
 
 def extract_pronunciation(ai_explanation: str) -> str:
@@ -1939,7 +1947,7 @@ def flashcard_back_fields(explanation: str) -> dict:
     return {
         "pronunciation": extract_pronunciation(explanation),
         "context_meaning": extract_context_meaning(explanation),
-        "dictionary_meaning": extract_dictionary_meaning(explanation),
+        **extract_definitions(explanation),
         "examples": extract_examples(explanation),
         "visual_association": extract_visual_association(explanation),
         "association_why": extract_association_why(explanation),

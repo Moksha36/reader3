@@ -171,7 +171,26 @@ class VocabularyExplanationTests(unittest.TestCase):
         self.assertEqual(len(server.extract_examples(PREVIOUS_EXPLANATION)), 3)
         empty = DETAILED_EXPLANATION.replace("Noun. A thing typical of its kind.", "")
         self.assertFalse(server.is_valid_vocabulary_explanation(empty))
-        self.assertEqual(server.extract_dictionary_meaning(LEGACY_EXPLANATION), "A thing characteristic of its kind.")
+        fields = server.flashcard_back_fields(LEGACY_EXPLANATION)
+        self.assertEqual(fields["dictionary_meaning"], "")
+        self.assertEqual(fields["general_meaning"], "A thing characteristic of its kind.")
+
+    def test_legacy_senses_survive_dictionary_generation(self):
+        client = FakeOpenAIClient("Noun. A typical instance.")
+        with patch.object(server, "get_db_connection") as db, patch.object(
+            server, "ensure_new_words_table", return_value=True
+        ), patch.object(server, "openai_client", client):
+            conn = db.return_value.__enter__.return_value
+            row = conn.execute.return_value.fetchone
+            row.return_value = ("example", "An example.", LEGACY_EXPLANATION)
+            result = server.add_dictionary_meaning(17)
+            saved = conn.execute.call_args.args[1][0]
+            fields = server.flashcard_back_fields(saved)
+            self.assertEqual(fields["general_meaning"], "A thing characteristic of its kind.")
+            self.assertEqual(fields["dictionary_meaning"], "Noun. A typical instance.")
+            row.return_value = ("example", "An example.", saved)
+            with patch.object(server, "openai_client", None):
+                self.assertEqual(server.add_dictionary_meaning(17), result)
 
     def test_missing_definition_uses_saved_sense_for_ambiguous_word(self):
         sentence = "She pulled the canoe onto the bank."

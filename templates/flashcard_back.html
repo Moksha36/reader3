@@ -1,5 +1,5 @@
 <div class="card-back-content">
-    {% if entry.pronunciation or entry.context_meaning or entry.dictionary_meaning or entry.examples or entry.visual_association %}
+    {% if entry.pronunciation or entry.context_meaning or entry.general_meaning or entry.dictionary_meaning or entry.examples or entry.visual_association %}
         {% if entry.pronunciation %}
             <div class="meaning-block">
                 <div class="meaning-text">{{ entry.pronunciation }}</div>
@@ -20,10 +20,18 @@
             {% else %}
                 <div class="meaning-text" aria-live="polite">
                     <button type="button" class="action-btn add-definition"
-                        data-id="{{ entry.id }}">Generate definition</button>
+                        data-id="{{ entry.id }}">Generate dictionary meaning</button>
                 </div>
             {% endif %}
         </div>
+        {% if entry.general_meaning %}
+            <div class="meaning-block">
+                <div class="meaning-title">General meaning</div>
+                {% for sense in entry.general_meaning.splitlines() if sense.strip() %}
+                    <div class="meaning-text">{{ sense.strip() }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
         {% if entry.examples %}
             <div class="meaning-block">
                 <div class="meaning-title">Examples</div>
