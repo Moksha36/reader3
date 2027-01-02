@@ -1,0 +1,27 @@
+#shuffleDialog {
+    width: min(25rem, 94vw);
+    padding: 1.35rem;
+    border: 1px solid var(--panel-border, #35332e);
+    border-radius: 1.5rem;
+    color: var(--text, #fbf6ea);
+    background: #151412;
+    box-shadow: var(--shadow, 0 28px 80px #0006);
+}
+#shuffleDialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+#shuffleDialog header, #shuffleDialog button[name="rating"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+#shuffleDialog header { margin: 0 0 0.85rem; }
+#shuffleDialog h2 { margin: 0; font-size: 1.65rem; }
+#shuffleDialog p { font: 0.9rem/1.5 system-ui, sans-serif; color: var(--muted); }
+#shuffleDialog form { display: grid; gap: 0.65rem; }
+#shuffleDialog button[name="rating"] { border-radius: 0.9rem; }
+#shuffleDialog button:disabled { opacity: 0.55; cursor: not-allowed; }
+#shuffleDialog button span { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+button[name="rating"][value="unfamiliar"] { color: #f0aaa4; }
+button[name="rating"][value="familiar"] { color: var(--accent); }
+button[name="rating"][value="memorized"] { color: #a2dfbd; }

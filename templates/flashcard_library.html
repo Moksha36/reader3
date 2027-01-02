@@ -86,6 +86,7 @@
             nav .button { font-size: .86rem; padding-inline: .8rem; }
         }
     </style>
+    <link rel="stylesheet" href="/static/flashcard_shuffle.css">
     <script defer src="/static/flashcard_library.js?v={{ flashcard_library_version }}"></script>
 </head>
 <body>
@@ -94,6 +95,7 @@
         <header>
             <h1>Flashcards</h1>
             <nav aria-label="Study decks">
+                {% include "flashcard_shuffle.html" %}
                 <a class="button" href="/vocabulary/flashcards?book_id={{ imported_deck_id }}&amp;reverse=true">Imported words <span id="imported-count">{{ imported_count }}</span></a>
                 <a class="button" href="/vocabulary/flashcards">All cards <span id="total-count">{{ total_count }}</span> →</a>
             </nav>

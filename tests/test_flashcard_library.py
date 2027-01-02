@@ -1,6 +1,8 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
@@ -14,6 +16,7 @@ class FlashcardLibraryTests(unittest.TestCase):
         self.client = TestClient(server.app)
         self.patch_server("ensure_new_words_table", return_value=True)
         self.query = self.patch_server("get_db_connection").return_value.__enter__.return_value.execute
+        self.query.return_value.fetchone.return_value = (0, 0, 0, 0)
         self.ai = self.patch_server("openai_client").responses
         self.patch_server("list_books_index", return_value={
             "test_data": {"title": "Field notes", "author": "Writer"},
@@ -31,7 +34,14 @@ class FlashcardLibraryTests(unittest.TestCase):
             library = BeautifulSoup(self.client.get("/").text, "html.parser")
         self.assertEqual(library.select_one('a[href="/flashcards"]').text, "Flashcards")
         self.query.return_value.fetchall.return_value = [("test_data", 45), ("imported", 2)]
+        self.query.return_value.fetchone.return_value = (47, 0, 3, 1)
         page = BeautifulSoup(self.client.get("/flashcards").text, "html.parser")
+        menu = page.select_one('#shuffleDialog form')
+        self.assertEqual(menu["action"], "/vocabulary/flashcards/shuffle")
+        self.assertIsNone(menu.select_one('[name="book_id"]'))
+        self.assertTrue(menu.select_one('[value="unfamiliar"]').has_attr("disabled"))
+        self.assertEqual(menu.select_one('[value="familiar"] span').text, "3 cards")
+        self.assertEqual(menu.select_one('[value="memorized"] span').text, "1 card")
         self.assertIsNotNone(page.select_one("#analyze textarea"))
         self.assertIn(f"Up to {server.IMPORT_TEXT_LIMIT:,} characters", page.text)
         self.assertEqual(int(page.select_one('[name="meaning"]')["maxlength"]), server.IMPORT_MEANING_LIMIT)
@@ -55,7 +65,7 @@ class FlashcardLibraryTests(unittest.TestCase):
         self.query.return_value.fetchall.return_value = [("old_title_data", 1)]
         page = BeautifulSoup(self.client.get("/flashcards").text, "html.parser")
         self.assertEqual(page.select_one("details .title").text, "Old Title")
-        self.query.return_value.fetchone.return_value = (1, 0)
+        self.query.return_value.fetchone.return_value = (1, 0, 0, 1)
         self.query.return_value.fetchall.return_value = [
             (8, "old_title_data", 0, "bend", "A bend.", "", "memorized", "", [])
         ]
@@ -63,7 +73,7 @@ class FlashcardLibraryTests(unittest.TestCase):
         self.assertEqual(deck.select_one(".word").text, "bend")
         self.assertEqual(deck.select_one(".flashcard")["data-rating"], "memorized")
         self.assertIsNone(deck.select_one('a[href^="/read/"]'))
-        self.query.return_value.fetchone.return_value = (0, 0)
+        self.query.return_value.fetchone.return_value = (0, 0, 0, 0)
         self.query.return_value.fetchall.return_value = []
         self.assertEqual(self.client.get("/vocabulary/flashcards?book_id=unknown").status_code, 404)
 
@@ -184,8 +194,56 @@ class FlashcardLibraryTests(unittest.TestCase):
             self.assertEqual(invalid.status_code, 422)
             self.assertEqual(execute.call_count, 3)
 
+    def test_shuffling_starts_a_fresh_session_and_only_accepts_rated_levels(self):
+        tokens = set()
+        for level in ("unfamiliar", "familiar", "memorized", "familiar"):
+            result = self.client.post("/vocabulary/flashcards/shuffle", data={
+                "rating": level, "book_id": "imported", "reverse": "true",
+            }, follow_redirects=False)
+            self.assertEqual(result.status_code, 303)
+            url = urlsplit(result.headers["location"])
+            self.assertEqual(url.path, "/vocabulary/flashcards")
+            params = parse_qs(url.query)
+            self.assertEqual(params["book_id"], ["imported"])
+            self.assertEqual(params["reverse"], ["true"])
+            token = UUID(params["shuffle"][0])
+            tokens.add(token)
+            sql, args = self.query.call_args.args
+            self.assertIn("ORDER BY random()", sql)
+            self.assertEqual(args[:3], (token, "imported", level))
+        self.assertEqual(len(tokens), 4)
+        self.query.reset_mock()
+        result = self.client.post("/vocabulary/flashcards/shuffle", data={"rating": "unrated"})
+        self.assertEqual(result.status_code, 422)
+        self.query.assert_not_called()
+
+    def test_shuffled_search_and_batch_links_follow_the_same_snapshot_after_rerating(self):
+        token = "9d93c4e4-2dd6-4bc0-afc8-9b0437729880"
+        scope = {"book_id": "imported", "reverse": "true", "shuffle": token}
+        self.query.return_value.fetchone.side_effect = [(92, 4, 60, 7), (81, "familiar"), (42,)]
+        self.query.return_value.fetchall.return_value = [
+            (7, "imported", 0, "bend", "A bend.", "", "memorized", "", [])
+        ]
+        response = self.client.get("/vocabulary/flashcards", params={**scope, "batch": 2})
+        page = BeautifulSoup(response.text, "html.parser")
+        self.assertEqual(page.select_one("#studyCounter").text, "Card 41 of 81")
+        self.assertIn("Familiar", page.select_one("#openShuffle").text)
+        self.assertEqual(page.select_one(".flashcard")["data-rating"], "memorized")
+        self.assertEqual(page.select_one('#shuffleDialog [name="book_id"]')["value"], "imported")
+        self.assertEqual(page.select_one('#exitShuffle [name="reverse"]')["value"], "true")
+        self.assertIsNone(page.select_one('#exitShuffle [name="shuffle"]'))
+        for field in ("previous_batch_url", "next_batch_url"):
+            params = parse_qs(urlsplit(response.context[field]).query)
+            for key, value in scope.items():
+                self.assertEqual(params[key], [value])
+        result = self.client.get("/api/vocabulary/locate", params={**scope, "query": "bend"})
+        self.assertEqual(result.json(), {"batch": 2, "index": 1})
+        sql, args = self.query.call_args.args
+        self.assertIn("ORDER BY shuffled.slot", sql)
+        self.assertEqual(args, (UUID(token), "imported", "bend"))
+
     def test_imported_deck_uses_regular_cards_without_a_book_link(self):
-        self.query.return_value.fetchone.return_value = (1, 0)
+        self.query.return_value.fetchone.return_value = (1, 0, 1, 0)
         self.query.return_value.fetchall.return_value = [
             (7, "imported", 0, "example", "An example.", DETAILED_EXPLANATION, "familiar", "a typical case", [])
         ]

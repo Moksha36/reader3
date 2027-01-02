@@ -76,7 +76,7 @@ class FlashcardTemplateTests(unittest.TestCase):
             }],
             book_id="sample_data",
             book_title="Sample Book",
-            memorized_count=0,
+            rating_counts={"unfamiliar": 0, "familiar": 0, "memorized": 0},
             total_count=1,
             notes_by_id={"7": ""},
             batch_offset=0,

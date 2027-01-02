@@ -253,6 +253,10 @@ PAGE_TEXT_TARGET = 1000
 PAGE_BLOCK_LIMIT = 8
 BLOCK_TEXT_TARGET = 500
 FLASHCARD_BATCH_SIZE = 40
+Rating = Literal["unfamiliar", "familiar", "memorized"]
+CARD_RATING_SQL = """CASE WHEN memorized THEN 'memorized'
+                          WHEN recognized THEN 'familiar'
+                          WHEN NOT recognized THEN 'unfamiliar' END"""
 # Book folders always end in _data. Keep pasted cards separate from real highlights.
 IMPORTED_DECK_ID = "imported"
 IMPORT_TEXT_LIMIT = 500_000
@@ -670,6 +674,15 @@ def ensure_new_words_table() -> bool:
                 cur.execute("""
                     CREATE UNIQUE INDEX IF NOT EXISTS new_words_import_idx
                     ON new_words (normalized_word, md5(note)) WHERE document_format = 'import'
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS flashcard_shuffles (
+                        token UUID PRIMARY KEY,
+                        deck TEXT NOT NULL,
+                        level TEXT NOT NULL,
+                        word_ids BIGINT[] NOT NULL,
+                        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
                 """)
             conn.commit()
         db_table_ready = True
@@ -1768,8 +1781,8 @@ def deck_title(books: dict, book_id: str) -> str:
     return book_id.removesuffix("_data").replace("_", " ").title()
 
 
-def deck_context(books: dict, book_id: Optional[str], rows: list) -> dict:
-    if book_id and book_id != IMPORTED_DECK_ID and book_id not in books and not rows:
+def deck_context(books: dict, book_id: Optional[str], card_count: int) -> dict:
+    if book_id and book_id != IMPORTED_DECK_ID and book_id not in books and not card_count:
         raise HTTPException(404, "Book not found")
     return {
         "book_id": book_id,
@@ -1784,6 +1797,7 @@ def flashcard_library(request: Request):
         raise HTTPException(503, "PostgreSQL is unavailable.")
     with get_db_connection() as conn:
         counts = dict(conn.execute("SELECT book_id, COUNT(*) FROM new_words GROUP BY book_id").fetchall())
+        _, rating_counts = flashcard_counts(conn)
     index = list_books_index()
     books = [
         {"id": book_id, "title": deck_title(index, book_id), "count": counts.get(book_id, 0)}
@@ -1794,6 +1808,7 @@ def flashcard_library(request: Request):
         "books": books,
         "total_count": sum(counts.values()),
         "imported_count": counts.get(IMPORTED_DECK_ID, 0),
+        "rating_counts": rating_counts,
         "text_limit": IMPORT_TEXT_LIMIT,
         "meaning_limit": IMPORT_MEANING_LIMIT,
         "ai_available": bool(openai_client),
@@ -2024,7 +2039,7 @@ def vocabulary_view(request: Request, book_id: Optional[str] = None):
         "words": words,
         "word_sheets": word_sheets,
         "chapter_counts": chapter_counts,
-        **deck_context(books_index, safe_book_id, rows),
+        **deck_context(books_index, safe_book_id, len(rows)),
         "total_count": len(words),
     })
 
@@ -2038,18 +2053,69 @@ def flashcard_order(reverse: bool) -> str:
     ))
 
 
+def flashcard_source(book_id: Optional[str], reverse: bool, shuffle: Optional[uuid.UUID]):
+    """Use the same membership and order for review, pagination and exact search."""
+    if shuffle:
+        # Join the original positions to live cards. A rating change leaves the order
+        # alone, but a deleted card disappears and the remaining positions close up.
+        return (
+            """flashcard_shuffles AS s
+               CROSS JOIN LATERAL unnest(s.word_ids) WITH ORDINALITY AS shuffled(word_id, slot)
+               JOIN new_words ON new_words.id = shuffled.word_id
+               WHERE s.token = %s AND s.deck = %s""",
+            (shuffle, book_id or ""), "shuffled.slot",
+        )
+    if book_id:
+        return "new_words WHERE book_id = %s", (book_id,), flashcard_order(reverse)
+    return "new_words", (), flashcard_order(reverse)
+
+
+def flashcard_counts(conn, book_id: Optional[str] = None):
+    deck_source, deck_params, _ = flashcard_source(book_id, False, None)
+    deck_count, unfamiliar, familiar, memorized = conn.execute(f"""
+        SELECT COUNT(*), COUNT(*) FILTER (WHERE rating = 'unfamiliar'),
+               COUNT(*) FILTER (WHERE rating = 'familiar'), COUNT(*) FILTER (WHERE rating = 'memorized')
+        FROM (SELECT {CARD_RATING_SQL} AS rating FROM {deck_source}) AS ratings
+    """, deck_params).fetchone()
+    return deck_count, {"unfamiliar": unfamiliar, "familiar": familiar, "memorized": memorized}
+
+
+@app.post("/vocabulary/flashcards/shuffle")
+def shuffle_flashcards(rating: Rating = Form(...), book_id: str = Form(""), reverse: bool = Form(False)):
+    if not ensure_new_words_table():
+        raise HTTPException(503, "PostgreSQL is unavailable.")
+    deck = os.path.basename(book_id)
+    token = uuid.uuid4()
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM flashcard_shuffles WHERE started_at < NOW() - INTERVAL '7 days'")
+        conn.execute(f"""
+            INSERT INTO flashcard_shuffles (token, deck, level, word_ids)
+            VALUES (%s, %s, %s, ARRAY(
+                SELECT id FROM new_words
+                WHERE (%s = '' OR book_id = %s) AND ({CARD_RATING_SQL}) = %s
+                ORDER BY random()
+            ))
+        """, (token, deck, rating, deck, deck, rating))
+    params = {"shuffle": str(token)}
+    if deck:
+        params["book_id"] = deck
+    if reverse:
+        params["reverse"] = "true"
+    return RedirectResponse("/vocabulary/flashcards?" + urlencode(params), status_code=303)
+
+
 @app.get("/api/vocabulary/locate")
-def locate_flashcard(query: str, book_id: Optional[str] = None, reverse: bool = False):
+def locate_flashcard(query: str, book_id: Optional[str] = None, reverse: bool = False,
+                     shuffle: Optional[uuid.UUID] = None):
     term = normalize_word(query)
     if not term:
         raise HTTPException(400, "Enter a card number, word, or phrase.")
     if not ensure_new_words_table():
         raise HTTPException(503, "PostgreSQL is unavailable.")
-    where = "WHERE book_id = %s" if book_id else ""
-    params = (os.path.basename(book_id),) if book_id else ()
+    source, params, order = flashcard_source(os.path.basename(book_id) if book_id else None, reverse, shuffle)
     with get_db_connection() as conn:
         if term.isdecimal():
-            total = conn.execute(f"SELECT COUNT(*) FROM new_words {where}", params).fetchone()[0]
+            total = conn.execute(f"SELECT COUNT(*) FROM {source}", params).fetchone()[0]
             position = int(term) if len(term) <= 18 else 0
             if not 1 <= position <= total:
                 raise HTTPException(400, f"Enter a card number from 1 to {total}.")
@@ -2057,8 +2123,8 @@ def locate_flashcard(query: str, book_id: Optional[str] = None, reverse: bool = 
             # Rank the whole deck before filtering so a match keeps its card number.
             position = conn.execute(f"""
                 SELECT MIN(position) FROM (
-                    SELECT normalized_word, ROW_NUMBER() OVER (ORDER BY {flashcard_order(reverse)}) AS position
-                    FROM new_words {where}
+                    SELECT normalized_word, ROW_NUMBER() OVER (ORDER BY {order}) AS position
+                    FROM {source}
                 ) AS deck WHERE normalized_word = %s
             """, (*params, term)).fetchone()[0]
             if position is None:
@@ -2075,6 +2141,7 @@ def vocabulary_flashcards_view(
     last: bool = False,
     index: int = 0,
     reverse: bool = False,
+    shuffle: Optional[uuid.UUID] = None,
 ):
     if not ensure_new_words_table():
         raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
@@ -2082,28 +2149,26 @@ def vocabulary_flashcards_view(
     books_index = list_books_index()
     safe_book_id = os.path.basename(book_id) if book_id else None
 
-    where = "WHERE book_id = %s" if safe_book_id else ""
-    params = (safe_book_id,) if safe_book_id else ()
+    source, params, order = flashcard_source(safe_book_id, reverse, shuffle)
+    shuffle_level = None
     with get_db_connection() as conn:
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-        total_count, memorized_count = conn.execute(
-            f"SELECT COUNT(*), COUNT(*) FILTER (WHERE memorized) FROM new_words {where}",
-            params,
-        ).fetchone()
+        deck_count, rating_counts = flashcard_counts(conn, safe_book_id)
+        total_count = deck_count
+        if shuffle:
+            total_count, shuffle_level = conn.execute(
+                f"SELECT COUNT(*), MAX(s.level) FROM {source}", params
+            ).fetchone()
         last_batch = max(1, (total_count + FLASHCARD_BATCH_SIZE - 1) // FLASHCARD_BATCH_SIZE)
         batch = min(max(batch, 1), last_batch)
         batch_offset = (batch - 1) * FLASHCARD_BATCH_SIZE
         rows = conn.execute(
             f"""
             SELECT id, book_id, chapter_index, word, sentence, ai_explanation,
-                   CASE WHEN memorized THEN 'memorized'
-                        WHEN recognized THEN 'familiar'
-                        WHEN NOT recognized THEN 'unfamiliar'
-                   END AS rating,
+                   {CARD_RATING_SQL} AS rating,
                    note, note_replies
-            FROM new_words
-            {where}
-            ORDER BY {flashcard_order(reverse)}
+            FROM {source}
+            ORDER BY {order}
             LIMIT %s OFFSET %s
             """,
             (*params, FLASHCARD_BATCH_SIZE, batch_offset),
@@ -2115,6 +2180,8 @@ def vocabulary_flashcards_view(
             query["reverse"] = "true"
         if safe_book_id:
             query["book_id"] = safe_book_id
+        if shuffle:
+            query["shuffle"] = str(shuffle)
         if open_last:
             query["last"] = "true"
         return "/vocabulary/flashcards?" + urlencode(query)
@@ -2145,8 +2212,10 @@ def vocabulary_flashcards_view(
     return templates.TemplateResponse("flashcards.html", {
         "request": request,
         "flashcards": flashcards,
-        **deck_context(books_index, safe_book_id, rows),
-        "memorized_count": memorized_count,
+        **deck_context(books_index, safe_book_id, deck_count),
+        "rating_counts": rating_counts,
+        "shuffle": shuffle,
+        "shuffle_level": shuffle_level,
         "total_count": total_count,
         "notes_by_id": notes_by_id,
         "replies_by_id": replies_by_id,
@@ -2424,7 +2493,7 @@ def export_vocabulary_view(request: Request, book_id: Optional[str] = None):
 
     return templates.TemplateResponse("export.html", {
         "request": request,
-        **deck_context(books_index, safe_book_id, rows),
+        **deck_context(books_index, safe_book_id, len(rows)),
         "chapters": chapters,
         "total_count": sum(chapter["count"] for chapter in chapters),
     })
@@ -2509,7 +2578,7 @@ def export_vocabulary_chapter(book_id: str, chapter_index: int):
 @app.post("/vocabulary/toggle")
 async def toggle_vocabulary_word(
     word_id: int = Form(...),
-    rating: Literal["unfamiliar", "familiar", "memorized"] = Form(...),
+    rating: Rating = Form(...),
     return_to: str = Form("/vocabulary"),
 ):
     if not ensure_new_words_table():

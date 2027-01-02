@@ -219,9 +219,6 @@
             cursor: pointer;
         }
 
-        .rating[value="unfamiliar"] { color: #f0aaa4; }
-        .rating[value="familiar"] { color: var(--accent); }
-        .rating[value="memorized"] { color: #a2dfbd; }
         .rating:hover, .rating[aria-pressed="true"] {
             border-color: currentColor;
             background: color-mix(in srgb, currentColor 16%, #090909);
@@ -783,6 +780,7 @@
             }
         }
     </style>
+    <link rel="stylesheet" href="/static/flashcard_shuffle.css">
     <script src="/static/flashcard_back.js?v={{ flashcard_back_version }}"></script>
     <script src="/static/speech.js"></script>
     <script src="/static/flashcard_interactions.js"></script>
@@ -799,6 +797,9 @@
                     </form>
                 {% endif %}
                 <div class="nav">
+                    {% if flashcards or shuffle %}
+                        {% include "flashcard_shuffle.html" %}
+                    {% endif %}
                     {% if flashcards %}<a href="#noteTextarea" class="pill notes-link">Notes &amp; thoughts</a>{% endif %}
                     <a href="/" class="pill">Library</a>
                     {% if has_book %}
@@ -811,7 +812,11 @@
 
             {% if not flashcards %}
                 <div class="empty">
-                    No saved words yet. Highlight words while reading or <a class="pill" href="/flashcards">Import words</a>
+                    {% if shuffle %}
+                        This shuffle is empty or has expired. Start a new shuffle or exit to return to the deck.
+                    {% else %}
+                        No saved words yet. Highlight words while reading or <a class="pill" href="/flashcards">Import words</a>
+                    {% endif %}
                 </div>
             {% else %}
                 <section class="study-panel">
@@ -902,6 +907,7 @@
                             <button type="button" class="nav-btn" id="flipCard">Flip</button>
                             <button type="button" class="nav-btn" id="nextCard">Next</button>
 
+                            {% if not shuffle %}
                             <form method="get" action="/vocabulary/flashcards" id="directionForm">
                                 {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
                                 {% if not reverse %}<input type="hidden" name="reverse" value="true">{% endif %}
@@ -909,6 +915,7 @@
                                     {{ "Start from the beginning" if reverse else "Going from the backward" }}
                                 </button>
                             </form>
+                            {% endif %}
 
                             <form method="post" action="/vocabulary/delete" id="deleteForm">
                                 <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[active_index].id }}">
@@ -1016,7 +1023,7 @@
                 const params = new URLSearchParams(window.location.search);
                 params.delete("last");
                 const lookup = new URLSearchParams({ query });
-                for (const key of ["book_id", "reverse"]) {
+                for (const key of ["book_id", "reverse", "shuffle"]) {
                     if (params.has(key)) lookup.set(key, params.get(key));
                 }
                 button.disabled = true;
@@ -1250,7 +1257,8 @@
             window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
             document.addEventListener("keydown", (event) => {
-                if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+                if (document.getElementById("shuffleDialog").open || event.defaultPrevented ||
+                    event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
                     event.target.isContentEditable || event.target.matches?.("input, textarea, select")) {
                     return;
                 }
