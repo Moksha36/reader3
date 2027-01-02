@@ -260,7 +260,8 @@
 
         .study-copy {
             display: grid;
-            grid-template-columns: auto auto 1fr auto auto;
+            /* Reserve the same width for Front and Back so progress stays put. */
+            grid-template-columns: auto 3.75em 1fr auto auto;
             align-items: center;
             gap: 0.75rem;
             padding: 0.2rem 0.25rem 0;
@@ -312,7 +313,6 @@
             background: transparent;
             color: inherit;
             cursor: pointer;
-            perspective: 1600px;
         }
 
         .note-panel {
@@ -429,31 +429,19 @@
             display: grid;
             grid-template-columns: minmax(0, 1fr);
             min-height: clamp(24rem, 58svh, 32.5rem);
-            transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
-            transform-style: preserve-3d;
         }
 
-        .flashcard.is-flipped .flashcard-inner {
-            transform: rotateY(180deg);
-        }
-
+        /* Both faces size the same grid cell, even when one is hidden. */
         .card-face {
             grid-area: 1 / 1;
             display: flex;
             flex-direction: column;
             border-radius: 30px;
             background: var(--bg);
-            backface-visibility: hidden;
         }
 
-        /* Only the visible face determines the height, including newly generated text. */
         .card-face[inert] {
-            contain: size;
-            overflow: clip;
-        }
-
-        .card-front {
-            overflow: clip;
+            visibility: hidden;
         }
 
         .card-front-top,
@@ -539,7 +527,6 @@
             align-items: center;
             justify-content: center;
             padding: 1.25rem clamp(1rem, 3vw, 2.5rem);
-            transform: rotateY(180deg);
         }
 
         .card-back:focus-visible {
@@ -1046,23 +1033,25 @@
                 revealCard();
             }
 
+            function syncCardFace(card, isFlipped) {
+                studyStatus.textContent = isFlipped ? "Back" : "Front";
+                window.Reader3FlashcardInteractions.syncFaceInteractivity(card, isFlipped);
+            }
+
             function flipCurrentCard() {
-                currentCard().classList.toggle("is-flipped");
-                updateUi();
-                const focusTarget = currentCard().classList.contains("is-flipped")
-                    ? currentCard().querySelector(".card-back")
-                    : flipCardButton;
+                const card = currentCard();
+                const isFlipped = card.classList.toggle("is-flipped");
+                syncCardFace(card, isFlipped);
+                const focusTarget = isFlipped ? card.querySelector(".card-back") : flipCardButton;
                 focusTarget.focus({ preventScroll: true });
-                revealCard();
             }
 
             function updateUi() {
                 const card = currentCard();
-                const isFlipped = card.classList.contains("is-flipped");
                 const cardNumber = batchOffset + currentIndex + 1;
 
                 studyCounter.textContent = `Card ${cardNumber} of ${deckSize}`;
-                studyStatus.textContent = isFlipped ? "Back" : "Front";
+                syncCardFace(card, card.classList.contains("is-flipped"));
                 ratingBadge.textContent = "Unrated";
                 ratingBadge.dataset.rating = card.dataset.rating;
                 for (const button of ratingButtons) {
@@ -1073,7 +1062,6 @@
                 progressBar.style.width = `${(cardNumber / deckSize) * 100}%`;
                 prevCardButton.disabled = currentIndex === 0 && !previousBatch;
                 nextCardButton.disabled = currentIndex === cards.length - 1 && !nextBatch;
-                window.Reader3FlashcardInteractions.syncFaceInteractivity(card, isFlipped);
                 syncWordIds();
                 syncNotePanel();
             }

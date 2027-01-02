@@ -205,6 +205,18 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertIsNotNone(page.select_one(".reviewer > #ratingForm + .review-controls + .study-copy"))
         self.assertNotRegex(stylesheet, r"\.reviewer\s*\{[^}]*min-height:")
 
+    def test_flip_keeps_both_faces_in_layout_without_moving_the_page(self):
+        page = self.render_flashcards()
+        css = page.style.get_text()
+        self.assertRegex(css, r"\.card-face\[inert\]\s*\{[^}]*visibility:\s*hidden")
+        self.assertNotRegex(css, r"\.card-face\[inert\]\s*\{[^}]*(contain:\s*size|display:\s*none)")
+        self.assertNotIn("rotateY(", css)
+        script = page.find("script", src=False).get_text()
+        flip = re.search(r"function flipCurrentCard\(\)\s*\{(.*?)\n\s*\}", script, re.S)
+        self.assertIsNotNone(flip)
+        self.assertIn("preventScroll: true", flip.group(1))
+        self.assertNotRegex(flip.group(1), r"(revealCard|scrollIntoView|updateUi|syncNotePanel)\(")
+
     def test_three_ratings_are_directly_below_card_with_shortcuts(self):
         page = self.render_flashcards()
         form = page.select_one(".reviewer > .flashcard + #ratingForm")
