@@ -41,6 +41,7 @@
         .primary { background: var(--accent); color: #211d12; border-color: transparent; }
         .primary:hover:enabled { background: #ffebbb; }
         :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        main > #shuffleForm { margin-bottom: 1rem; }
         .columns { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(2rem, 5vw, 4.5rem); align-items: start; }
         section { min-width: 0; padding-top: 1.8rem; }
         .import { background: #151412; padding: clamp(1.2rem, 3vw, 2rem); border: 1px solid var(--line); border-radius: 1.5rem; }
@@ -95,11 +96,11 @@
         <header>
             <h1>Flashcards</h1>
             <nav aria-label="Study decks">
-                {% include "flashcard_shuffle.html" %}
                 <a class="button" href="/vocabulary/flashcards?book_id={{ imported_deck_id }}&amp;reverse=true">Imported words <span id="imported-count">{{ imported_count }}</span></a>
                 <a class="button" href="/vocabulary/flashcards">All cards <span id="total-count">{{ total_count }}</span> →</a>
             </nav>
         </header>
+        {% include "flashcard_shuffle.html" %}
         <div class="columns">
             <section class="import" aria-labelledby="import-title">
                 <h2 id="import-title">Import words</h2>

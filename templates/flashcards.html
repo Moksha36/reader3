@@ -797,9 +797,6 @@
                     </form>
                 {% endif %}
                 <div class="nav">
-                    {% if flashcards or shuffle %}
-                        {% include "flashcard_shuffle.html" %}
-                    {% endif %}
                     {% if flashcards %}<a href="#noteTextarea" class="pill notes-link">Notes &amp; thoughts</a>{% endif %}
                     <a href="/" class="pill">Library</a>
                     {% if has_book %}
@@ -813,7 +810,8 @@
             {% if not flashcards %}
                 <div class="empty">
                     {% if shuffle %}
-                        This shuffle is empty or has expired. Start a new shuffle or exit to return to the deck.
+                        <p>This shuffle is empty or has expired. Start a new shuffle or exit to return to the deck.</p>
+                        <div class="review-controls">{% include "flashcard_shuffle.html" %}</div>
                     {% else %}
                         No saved words yet. Highlight words while reading or <a class="pill" href="/flashcards">Import words</a>
                     {% endif %}
@@ -916,6 +914,8 @@
                                 </button>
                             </form>
                             {% endif %}
+
+                            {% include "flashcard_shuffle.html" %}
 
                             <form method="post" action="/vocabulary/delete" id="deleteForm">
                                 <input type="hidden" name="word_id" id="deleteWordId" value="{{ flashcards[active_index].id }}">
@@ -1257,7 +1257,7 @@
             window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
             document.addEventListener("keydown", (event) => {
-                if (document.getElementById("shuffleDialog").open || event.defaultPrevented ||
+                if (event.defaultPrevented ||
                     event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
                     event.target.isContentEditable || event.target.matches?.("input, textarea, select")) {
                     return;

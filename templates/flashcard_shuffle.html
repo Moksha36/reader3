@@ -1,8 +1,15 @@
-<button type="button" id="openShuffle" class="action-btn is-accent"
-    aria-haspopup="dialog" aria-controls="shuffleDialog"
-    onclick="document.getElementById('shuffleDialog').showModal()">
-    Shuffle{% if shuffle_level %} · {{ shuffle_level|capitalize }}{% endif %}
-</button>
+<form id="shuffleForm" method="post" action="/vocabulary/flashcards/shuffle" aria-label="Shuffle by familiarity">
+    {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
+    {% if reverse %}<input type="hidden" name="reverse" value="true">{% endif %}
+    {% for level, count in rating_counts.items() %}
+        <button class="action-btn" type="submit" name="rating" value="{{ level }}"
+            {% if level == shuffle_level %}aria-current="true"{% endif %}
+            {% if not count %}disabled title="No cards rated {{ level|capitalize }} in this deck"{% endif %}>
+            <span>Shuffle {{ level|capitalize }}</span>
+            <span class="shuffle-count">{{ count }}<span class="count-unit"> {{ "card" if count == 1 else "cards" }}</span></span>
+        </button>
+    {% endfor %}
+</form>
 {% if shuffle %}
     <form method="get" action="/vocabulary/flashcards" id="exitShuffle">
         {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
@@ -10,22 +17,3 @@
         <button class="action-btn" type="submit">Exit shuffle</button>
     </form>
 {% endif %}
-<dialog id="shuffleDialog" aria-labelledby="shuffleTitle" closedby="any">
-    <header>
-        <h2 id="shuffleTitle">Shuffle by familiarity</h2>
-        <button type="button" class="action-btn" aria-label="Close shuffle menu" onclick="this.closest('dialog').close()">×</button>
-    </header>
-    <p>{{ book_title or "All cards" }} · Choose a group to start a new shuffle. Unrated cards stay out.</p>
-    <form method="post" action="/vocabulary/flashcards/shuffle">
-        {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
-        {% if reverse %}<input type="hidden" name="reverse" value="true">{% endif %}
-        {% for level, count in rating_counts.items() %}
-            <button class="action-btn" type="submit" name="rating" value="{{ level }}" {% if not count %}disabled{% endif %}>
-                {{ level|capitalize }} <span>{{ count }} {{ "card" if count == 1 else "cards" }}</span>
-            </button>
-        {% endfor %}
-    </form>
-    {% if not rating_counts.values()|sum %}
-        <p>Rate cards with <kbd>&lt;</kbd>, <kbd>&gt;</kbd> or <kbd>?</kbd> to start a group.</p>
-    {% endif %}
-</dialog>

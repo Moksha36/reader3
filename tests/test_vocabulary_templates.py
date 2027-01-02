@@ -224,7 +224,13 @@ class FlashcardTemplateTests(unittest.TestCase):
             page = self.render_flashcards(reverse=reverse)
             form = page.select_one("#directionForm")
             self.assertEqual(form.find_previous_sibling()["id"], "nextCard")
-            self.assertEqual(form.find_next_sibling()["id"], "deleteForm")
+            shuffle = page.select_one(".review-controls > #directionForm + #shuffleForm")
+            self.assertEqual(shuffle.find_next_sibling()["id"], "deleteForm")
+            self.assertEqual([button.span.text for button in shuffle.select("button")],
+                             ["Shuffle Unfamiliar", "Shuffle Familiar", "Shuffle Memorized"])
+            self.assertIsNone(page.select_one("#shuffleDialog, #openShuffle"))
+            self.assertEqual(shuffle.select_one('[name="book_id"]')["value"], "sample_data")
+            self.assertEqual(bool(shuffle.select_one('[name="reverse"]')), reverse)
             fields = {field["name"]: field["value"] for field in form.select("input")}
             expected = {"book_id": "sample_data"}
             if not reverse:
