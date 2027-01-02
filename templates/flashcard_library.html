@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Flashcards · Reader 3</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --paper: #fbf6ea;
+            --muted: #b8b3aa;
+            --accent: #f2dfaf;
+            --line: #35332e;
+            --serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+        }
+        * { box-sizing: border-box; }
+        body {
+            min-height: 100vh;
+            margin: 0;
+            background: radial-gradient(ellipse at 16% 0%, #211f19, transparent 46rem), #090909;
+            color: var(--paper);
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+        main { width: min(72rem, 100% - 2.5rem); margin: auto; padding: clamp(1.5rem, 5vw, 4rem) 0; }
+        header, nav, .actions, .entry-head, summary, .browse { display: flex; align-items: center; gap: .7rem; }
+        header, nav, .actions, .browse { flex-wrap: wrap; }
+        header, .actions { justify-content: space-between; }
+        header { margin: 1rem 0 2.2rem; }
+        h1, h2 { margin: 0; font-family: var(--serif); line-height: 1.05; letter-spacing: -.035em; }
+        h1 { font-size: clamp(3.2rem, 7vw, 5.3rem); }
+        h2 { font-size: 2rem; }
+        p { margin: .65rem 0 1.2rem; color: var(--muted); }
+        button, a { color: var(--accent); font: inherit; cursor: pointer; text-underline-offset: .22em; }
+        button, .button {
+            display: inline-flex; align-items: center; justify-content: center; gap: .65rem;
+            padding: .65rem 1rem; border: 1px solid #514a39; border-radius: 2rem;
+            background: #131210; text-decoration: none; font-size: .93rem; font-weight: 550;
+        }
+        button:disabled { opacity: .6; cursor: wait; }
+        button:hover:enabled, .button:hover { border-color: var(--accent); }
+        .primary { background: var(--accent); color: #211d12; border-color: transparent; }
+        .primary:hover:enabled { background: #ffebbb; }
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        .columns { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(2rem, 5vw, 4.5rem); align-items: start; }
+        section { min-width: 0; padding-top: 1.8rem; }
+        .import { background: #151412; padding: clamp(1.2rem, 3vw, 2rem); border: 1px solid var(--line); border-radius: 1.5rem; }
+        input, textarea {
+            display: block; width: 100%; min-width: 0; padding: .8rem 1rem; border: 1px solid #494741;
+            border-radius: .8rem; color: var(--paper); background: #0b0b0a; font: 1rem/1.5 system-ui, sans-serif;
+        }
+        textarea { resize: vertical; }
+        ::placeholder { color: #9a968f; }
+        #paste { padding: 1.1rem; font: 1.2rem/1.7 var(--serif); }
+        .actions { margin-top: 1rem; }
+        label, .hint, [role=status] { color: var(--muted); font-size: .9rem; }
+        [role=status]:not(:empty) { display: block; margin-top: .8rem; }
+        .error { color: #ffb6aa; }
+        #entries { max-height: 49vh; overflow-y: auto; padding: .35rem; }
+        fieldset { margin: 0; border: none; padding: 0; min-width: 0; }
+        fieldset + fieldset { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+        fieldset label { display: block; margin-top: .6rem; }
+        fieldset input { font-weight: 600; }
+        .remove { font-size: 1.4rem; width: 2.6rem; height: 2.6rem; flex-shrink: 0; }
+        .done label, .done .remove { display: none; }
+        .done [role=status] { color: var(--accent); }
+        details { border-top: 1px solid var(--line); }
+        summary { padding: 1.12rem 0; cursor: pointer; list-style: none; }
+        summary::-webkit-details-marker { display: none; }
+        summary::after {
+            content: ""; width: .45rem; height: .45rem; flex-shrink: 0; margin: 0 .25rem;
+            border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+        }
+        details[open] summary::after { transform: rotate(225deg); }
+        summary:hover, details[open] summary { color: var(--accent); }
+        .title { flex: 1; font: 1.3rem/1.25 var(--serif); overflow-wrap: anywhere; }
+        .count { color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; }
+        .browse input { flex: 1 1 9rem; padding: .6rem .9rem; }
+        .words { max-height: 21rem; overflow-y: auto; margin: .85rem 0 1.25rem; padding: .3rem; }
+        .words a { display: inline-block; font: 1.13rem/1.5 var(--serif); margin: .15rem .85rem .15rem 0; overflow-wrap: anywhere; max-width: 100%; }
+        .words a:hover { color: white; }
+        [hidden] { display: none !important; }
+        @media (max-width: 800px) {
+            .columns { grid-template-columns: 1fr; gap: .6rem; }
+            header { margin-bottom: 1.5rem; gap: 1.25rem; }
+            nav { gap: .5rem; }
+            nav .button { font-size: .86rem; padding-inline: .8rem; }
+        }
+    </style>
+    <script defer src="/static/flashcard_library.js?v={{ flashcard_library_version }}"></script>
+</head>
+<body>
+    <main>
+        <a href="/">← Library</a>
+        <header>
+            <h1>Flashcards</h1>
+            <nav aria-label="Study decks">
+                <a class="button" href="/vocabulary/flashcards?book_id={{ imported_deck_id }}&amp;reverse=true">Imported words <span id="imported-count">{{ imported_count }}</span></a>
+                <a class="button" href="/vocabulary/flashcards">All cards <span id="total-count">{{ total_count }}</span> →</a>
+            </nav>
+        </header>
+        <div class="columns">
+            <section class="import" aria-labelledby="import-title">
+                <h2 id="import-title">Import words</h2>
+                {% if ai_available %}
+                <form id="analyze">
+                    <p id="paste-help">Paste words or phrases, with or without definitions. AI will use any meanings you include. You can review each entry before saving.</p>
+                    <textarea id="paste" rows="6" required aria-label="Words and optional explanations" aria-describedby="paste-help"
+                        placeholder="serendipity&#10;bank — the land beside a river&#10;take in — to understand something"></textarea>
+                    <div class="actions">
+                        <span class="hint">Up to {{ "{:,}".format(text_limit) }} characters</span>
+                        <button class="primary">Analyze text</button>
+                    </div>
+                </form>
+                <form hidden id="review">
+                    <p>Check the words, meanings and practice sentences. Leave the meaning blank to use the sense in the sentence.</p>
+                    <div id="entries"></div>
+                    <div class="actions">
+                        <button id="edit" type="button">Back to text</button>
+                        <button id="generate" class="primary">Create flashcards</button>
+                        <a hidden class="button primary" id="study" href="/vocabulary/flashcards?book_id={{ imported_deck_id }}&amp;reverse=true">Study imported words →</a>
+                    </div>
+                </form>
+                <div id="status" role="status"></div>
+                <template id="entry">
+                    <fieldset>
+                        <div class="entry-head">
+                            <input name="word" aria-label="Word or phrase" required maxlength="250">
+                            <button type="button" class="remove" aria-label="Remove entry">×</button>
+                        </div>
+                        <label>Original meaning (optional)<textarea name="meaning" rows="2" maxlength="{{ text_limit }}"></textarea></label>
+                        <label>Practice sentence<textarea name="sentence" required rows="2" maxlength="2000"></textarea></label>
+                        <div role="status"></div>
+                    </fieldset>
+                </template>
+                {% else %}
+                <p>Set <code>OPENAI_API_KEY</code> in the server’s .env file and restart Reader 3 to import words with AI. You can still study saved cards.</p>
+                {% endif %}
+            </section>
+            <section aria-labelledby="books-title">
+                <h2 id="books-title">By book</h2>
+                {% if books %}
+                <p>Choose a book to see its highlights or study the whole deck.</p>
+                {% for book in books %}
+                <details name="book" data-book="{{ book.id }}">
+                    <summary>
+                        <span class="title">{{ book.title }}</span>
+                        <span class="count">{{ book.count }} {{ "card" if book.count == 1 else "cards" }}</span>
+                    </summary>
+                    {% if book.count %}
+                    <div class="browse">
+                        <input type="search" aria-label="Filter words in {{ book.title }}" placeholder="Filter words">
+                        <a class="button" href="/vocabulary/flashcards?book_id={{ book.id|urlencode }}">Study book →</a>
+                    </div>
+                    <div class="words"></div>
+                    {% else %}
+                    <p>No highlights yet. <a href="/read/{{ book.id|urlencode }}">Open book</a> and save a selection with New Words.</p>
+                    {% endif %}
+                </details>
+                {% endfor %}
+                {% else %}
+                <p><a href="/">Add a book</a> and save a selection with New Words to start a deck.</p>
+                {% endif %}
+            </section>
+        </div>
+    </main>
+</body>
+</html>

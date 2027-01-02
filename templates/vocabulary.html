@@ -295,7 +295,7 @@
             <div class="topbar">
                 <div class="nav">
                     <a href="/" class="pill">Library</a>
-                    {% if book_id %}
+                    {% if has_book %}
                         <a href="/read/{{ book_id }}" class="pill">Back To Reader</a>
                     {% endif %}
                     <a href="/vocabulary{% if book_id %}?book_id={{ book_id }}{% endif %}" class="pill is-accent">Words Stats</a>

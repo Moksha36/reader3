@@ -751,17 +751,17 @@
                 <div class="nav">
                     {% if flashcards %}<a href="#noteTextarea" class="pill notes-link">Notes &amp; thoughts</a>{% endif %}
                     <a href="/" class="pill">Library</a>
-                    {% if book_id %}
+                    {% if has_book %}
                         <a href="/read/{{ book_id }}" class="pill">Back To Reader</a>
                     {% endif %}
-                    <a href="/vocabulary/flashcards{% if book_id %}?book_id={{ book_id }}{% endif %}" class="pill is-accent">Flashcards</a>
+                    <a href="/flashcards" class="pill is-accent">All decks</a>
                     <a href="/vocabulary/export{% if book_id %}?book_id={{ book_id }}{% endif %}" class="pill">Export CSV</a>
                 </div>
             </div>
 
             {% if not flashcards %}
                 <div class="empty">
-                    No saved words yet. Mark words while reading first, then come back here to study them as flashcards.
+                    No saved words yet. Highlight words while reading or <a class="pill" href="/flashcards">Import words</a>
                 </div>
             {% else %}
                 <section class="study-panel">
@@ -771,6 +771,7 @@
                                 class="flashcard{% if loop.index0 == active_index %} is-active{% endif %}"
                                 data-index="{{ loop.index0 }}"
                                 data-word-id="{{ entry.id }}"
+                                {% if entry.imported %}data-imported{% endif %}
                                 data-word="{{ entry.word|e }}"
                                 data-memorized="{{ 'true' if entry.memorized else 'false' }}"
                                 {% if loop.index0 != active_index %}hidden{% endif %}
@@ -1074,6 +1075,8 @@
                 const word = card.querySelector(".word").textContent.trim();
                 notePanelWord.textContent = `For “${word}”`;
                 previousNote.hidden = !notesById.get(wordId);
+                previousNote.querySelector("summary").textContent = card.hasAttribute("data-imported")
+                    ? "Original meaning" : "Previous note";
                 previousNote.open = false;
                 previousNote.querySelector("p").textContent = notesById.get(wordId) || "";
                 noteTextarea.value = questionDrafts.get(wordId) || "";

@@ -220,7 +220,7 @@
             <div class="card-head">
                 <nav class="top-links" aria-label="Export navigation">
                     <a href="/" class="pill">Library</a>
-                    {% if book_id %}
+                    {% if has_book %}
                         <a href="/read/{{ book_id }}" class="pill">Back To Reader</a>
                     {% endif %}
                     <a href="/vocabulary/flashcards{% if book_id %}?book_id={{ book_id }}{% endif %}" class="pill">Flashcards</a>
@@ -229,7 +229,7 @@
 
                 <h1 id="export-title">Export CSV</h1>
                 <p class="meta">
-                    {% if book_title %}{{ book_title }}{% else %}All books{% endif %} · {{ total_count }} highlighted words
+                    {% if book_title %}{{ book_title }}{% else %}All decks{% endif %} · {{ total_count }} saved words
                 </p>
             </div>
 
@@ -238,18 +238,25 @@
                     <a href="/vocabulary/export/download{% if book_id %}?book_id={{ book_id }}{% endif %}" class="button">Export All</a>
                 </div>
 
+                {% if not book_id or has_book %}
                 <div>
                     <span class="section-label">Export By Chapter</span>
                     <div class="chapter-list">
                         {% if chapters %}
                             {% for chapter in chapters %}
                                 <a
+                                    {% if not chapter.location_label %}
+                                    href="/vocabulary/export/download?book_id={{ chapter.book_id|urlencode }}"
+                                    {% else %}
                                     href="/vocabulary/export/chapter?book_id={{ chapter.book_id|urlencode }}&chapter_index={{ chapter.chapter_index }}"
+                                    {% endif %}
                                     class="chapter-link"
                                 >
                                     <span class="chapter-name">
-                                        {% if not book_id %}{{ chapter.book_title }} · {% endif %}
-                                        {{ chapter.location_label }}
+                                        {% if not book_id %}{{ chapter.book_title }}{% endif %}
+                                        {% if chapter.location_label %}
+                                            {% if not book_id %} · {% endif %}{{ chapter.location_label }}
+                                        {% endif %}
                                     </span>
                                     <span class="chapter-count">{{ chapter.count }} words</span>
                                 </a>
@@ -259,6 +266,7 @@
                         {% endif %}
                     </div>
                 </div>
+                {% endif %}
             </div>
         </section>
     </main>

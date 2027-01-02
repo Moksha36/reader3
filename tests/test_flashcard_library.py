@@ -1,0 +1,145 @@
+import unittest
+from unittest.mock import patch
+
+from bs4 import BeautifulSoup
+from fastapi.testclient import TestClient
+
+import server
+from tests.test_vocabulary_explanations import DETAILED_EXPLANATION
+
+
+class FlashcardLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(server.app)
+        self.patch_server("ensure_new_words_table", return_value=True)
+        self.query = self.patch_server("get_db_connection").return_value.__enter__.return_value.execute
+        self.ai = self.patch_server("openai_client").responses
+        self.patch_server("list_books_index", return_value={
+            "test_data": {"title": "Field notes", "author": "Writer"},
+            "empty_data": {"title": "A new book", "author": "Writer"},
+        })
+        self.entry = {"word": "bank", "meaning": "land beside a river", "sentence": "The canoe hit the bank."}
+
+    def patch_server(self, name, **kwargs):
+        mock = patch.object(server, name, **kwargs)
+        self.addCleanup(mock.stop)
+        return mock.start()
+
+    def test_library_links_to_import_and_book_decks(self):
+        with patch.object(server, "load_book_cached", return_value=None):
+            library = BeautifulSoup(self.client.get("/").text, "html.parser")
+        self.assertEqual(library.select_one('a[href="/flashcards"]').text, "Flashcards")
+        self.query.return_value.fetchall.return_value = [("test_data", 45), ("imported", 2)]
+        page = BeautifulSoup(self.client.get("/flashcards").text, "html.parser")
+        self.assertIsNotNone(page.select_one("#analyze textarea"))
+        self.assertEqual(page.select_one("#total-count").text, "47")
+        self.assertEqual(page.select_one("#imported-count").text, "2")
+        self.assertEqual([d["data-book"] for d in page.select("details")], ["test_data", "empty_data"])
+        self.assertEqual(page.select_one("details a")["href"], "/vocabulary/flashcards?book_id=test_data")
+        self.assertIsNotNone(page.select_one('a[href="/read/empty_data"]'))
+
+    def test_book_words_follow_review_order_and_keep_all_occurrences(self):
+        self.query.return_value.fetchall.return_value = [("bank",), ("bend",), ("bank",)]
+        result = self.client.get("/api/flashcards/books/test_data").json()
+        self.assertEqual(result, {"words": ["bank", "bend", "bank"], "batch_size": server.FLASHCARD_BATCH_SIZE})
+        sql, params = self.query.call_args.args
+        self.assertIn("WHERE book_id = %s", sql)
+        self.assertIn(server.flashcard_order(False), sql)
+        self.assertNotIn("LIMIT", sql)
+        self.assertEqual(params, ("test_data",))
+
+    def test_deck_remains_available_when_its_book_file_is_missing(self):
+        self.query.return_value.fetchall.return_value = [("old_title_data", 1)]
+        page = BeautifulSoup(self.client.get("/flashcards").text, "html.parser")
+        self.assertEqual(page.select_one("details .title").text, "Old Title")
+        self.query.return_value.fetchone.return_value = (1, 0)
+        self.query.return_value.fetchall.return_value = [
+            (8, "old_title_data", 0, "bend", "A bend.", "", True, "", [])
+        ]
+        deck = BeautifulSoup(self.client.get(page.select_one("details a")["href"]).text, "html.parser")
+        self.assertEqual(deck.select_one(".word").text, "bend")
+        self.assertIsNone(deck.select_one('a[href^="/read/"]'))
+        self.query.return_value.fetchone.return_value = (0, 0)
+        self.query.return_value.fetchall.return_value = []
+        self.assertEqual(self.client.get("/vocabulary/flashcards?book_id=unknown").status_code, 404)
+
+    def test_analyze_mixed_paste_keeps_distinct_senses_and_does_not_save(self):
+        phrase = {"word": "wind up", "meaning": "", "sentence": "How did we wind up here?"}
+        other = {"word": "bank", "meaning": "financial institution", "sentence": "I work at a bank."}
+        text = "wind up\nbank — land beside a river\nbank — financial institution\nwind up"
+        self.ai.parse.return_value.output_parsed = server.ImportAnalysis(entries=[phrase, self.entry, other, phrase])
+        result = self.client.post("/api/flashcards/analyze", json={"text": text})
+        self.assertEqual(result.json()["entries"], [phrase, self.entry, other])
+        request = self.ai.parse.call_args.kwargs
+        self.assertEqual(request["input"], text)
+        self.assertIn("verbatim", request["instructions"])
+        self.assertIn("empty string", request["instructions"])
+        self.query.assert_not_called()
+
+    def test_analysis_rejects_empty_input_and_invented_meanings(self):
+        for text in ["  ", "x" * (server.IMPORT_TEXT_LIMIT + 1)]:
+            result = self.client.post("/api/flashcards/analyze", json={"text": text})
+            self.assertEqual(result.status_code, 400)
+        self.ai.parse.assert_not_called()
+        self.ai.parse.return_value.output_parsed = server.ImportAnalysis(entries=[self.entry])
+        result = self.client.post("/api/flashcards/analyze", json={"text": "bank"})
+        self.assertEqual(result.status_code, 502)
+        self.query.assert_not_called()
+
+    def test_import_uses_current_template_and_supplied_meaning_when_present(self):
+        self.query.return_value.fetchone.return_value = None
+        self.query.return_value.rowcount = 1
+        self.ai.create.return_value.output_text = DETAILED_EXPLANATION
+        for meaning in ("", self.entry["meaning"]):
+            with self.subTest(meaning=meaning):
+                response = self.client.post("/api/flashcards/import", json={**self.entry, "meaning": meaning})
+                self.assertEqual(response.json(), {"saved": True})
+                system, prompt = self.ai.create.call_args.kwargs["input"]
+                self.assertIn(server.VOCABULARY_EXPLANATION_SYSTEM_PROMPT, system["content"])
+                self.assertIn(self.entry["sentence"], prompt["content"])
+                if meaning:
+                    self.assertIn("Original meaning: " + meaning, prompt["content"])
+                    self.assertIn("intended sense", system["content"])
+                else:
+                    self.assertNotIn("Original meaning", prompt["content"])
+                sql, values = self.query.call_args.args
+                self.assertIn("INSERT INTO new_words", sql)
+                self.assertEqual(values, ("imported", "bank", "bank", self.entry["sentence"],
+                                          DETAILED_EXPLANATION.strip(), meaning))
+
+    def test_duplicate_and_incomplete_generation_never_insert(self):
+        self.query.return_value.fetchone.return_value = (1,)
+        result = self.client.post("/api/flashcards/import", json=self.entry)
+        self.assertEqual(result.json(), {"saved": False})
+        self.ai.create.assert_not_called()
+        self.query.return_value.fetchone.return_value = None
+        self.ai.create.return_value.output_text = "incomplete"
+        result = self.client.post("/api/flashcards/import", json=self.entry)
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(self.query.call_count, 2)
+        for call in self.query.call_args_list:
+            self.assertTrue(call.args[0].strip().startswith("SELECT"))
+
+    def test_imported_deck_uses_regular_cards_without_a_book_link(self):
+        self.query.return_value.fetchone.return_value = (1, 0)
+        self.query.return_value.fetchall.return_value = [
+            (7, "imported", 0, "example", "An example.", DETAILED_EXPLANATION, False, "a typical case", [])
+        ]
+        page = BeautifulSoup(self.client.get("/vocabulary/flashcards?book_id=imported").text, "html.parser")
+        self.assertIn("Imported words", page.select_one(".card-meta").text)
+        self.assertIsNone(page.select_one('a[href^="/read/"]'))
+        self.assertEqual(page.select_one(".sentence mark").text, "example")
+        self.assertEqual(len(page.select(".card-back-content li")), 3)
+        self.assertIsNotNone(page.select_one(".visual-association"))
+        self.assertIn("a typical case", str(page))
+
+    def test_missing_key_leaves_book_decks_available(self):
+        self.query.return_value.fetchall.return_value = [("test_data", 1)]
+        with patch.object(server, "openai_client", None):
+            page = self.client.get("/flashcards")
+            self.assertIn("OPENAI_API_KEY", page.text)
+            self.assertIn("Study book", page.text)
+            result = self.client.post("/api/flashcards/analyze", json={"text": "example"})
+            self.assertEqual(result.status_code, 503)
+            result = self.client.post("/api/flashcards/import", json=self.entry)
+            self.assertEqual(result.status_code, 503)
