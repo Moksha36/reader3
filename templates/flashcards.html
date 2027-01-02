@@ -887,9 +887,9 @@
                             <input type="hidden" name="word_id" value="{{ flashcards[active_index].id }}">
                             <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
                             {% for key, label, hint in [
-                                ("Y", "Unfamiliar", "I don’t recognize it"),
-                                ("U", "Familiar", "I recognize it but can’t define it"),
-                                ("I", "Memorized", "I know its meaning")
+                                ("<", "Unfamiliar", "I don’t recognize it"),
+                                (">", "Familiar", "I recognize it but can’t define it"),
+                                ("?", "Memorized", "I know its meaning")
                             ] %}
                                 <button class="rating" type="submit" name="rating" value="{{ label|lower }}"
                                     aria-keyshortcuts="{{ key }}" title="{{ hint }}">
@@ -1276,7 +1276,7 @@
                     event.preventDefault();
                     flipCardButton.click();
                 } else if (!event.repeat) {
-                    const button = ratingButtons.find(item => item.getAttribute("aria-keyshortcuts") === event.key.toUpperCase());
+                    const button = ratingButtons.find(item => item.getAttribute("aria-keyshortcuts") === event.key);
                     if (!button) return;
                     event.preventDefault();
                     button.click();

@@ -212,8 +212,8 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertEqual(
             [(button["value"], button.span.text, button.kbd.text, button["aria-keyshortcuts"])
              for button in form.select('button[type="submit"][name="rating"]')],
-            [("unfamiliar", "Unfamiliar", "Y", "Y"), ("familiar", "Familiar", "U", "U"),
-             ("memorized", "Memorized", "I", "I")],
+            [("unfamiliar", "Unfamiliar", "<", "<"), ("familiar", "Familiar", ">", ">"),
+             ("memorized", "Memorized", "?", "?")],
         )
         self.assertIsNone(page.select_one("#againForm, #memorizedForm"))
         self.assertNotIn("Again", page.get_text())

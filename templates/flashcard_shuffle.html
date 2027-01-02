@@ -26,6 +26,6 @@
         {% endfor %}
     </form>
     {% if not rating_counts.values()|sum %}
-        <p>Rate cards with Y, U or I to start a group.</p>
+        <p>Rate cards with <kbd>&lt;</kbd>, <kbd>&gt;</kbd> or <kbd>?</kbd> to start a group.</p>
     {% endif %}
 </dialog>
