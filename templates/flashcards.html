@@ -258,6 +258,12 @@
 
         .card-navigation button:disabled { opacity: 0.45; cursor: not-allowed; }
 
+        #flipCard:focus-visible {
+            outline: none;
+            text-decoration: underline;
+            text-underline-offset: 0.2em;
+        }
+
         .study-copy {
             display: grid;
             /* Reserve the same width for Front and Back so progress stays put. */
