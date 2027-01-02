@@ -1,6 +1,6 @@
-button[name="rating"][value="unfamiliar"] { color: #f0aaa4; }
-button[name="rating"][value="familiar"] { color: var(--accent); }
-button[name="rating"][value="memorized"] { color: #a2dfbd; }
+button[name="rating"][value="unfamiliar"], .status-pill[data-rating="unfamiliar"] { color: #f0aaa4; }
+button[name="rating"][value="familiar"], .status-pill[data-rating="familiar"] { color: var(--accent); }
+button[name="rating"][value="memorized"], .status-pill[data-rating="memorized"] { color: #a2dfbd; }
 
 #shuffleForm {
     display: flex;
@@ -20,14 +20,6 @@ button[name="rating"][value="memorized"] { color: #a2dfbd; }
 .shuffle-count { font-size: 0.85em; font-variant-numeric: tabular-nums; }
 .shuffle-count .count-unit { display: none; }
 
-.review-controls {
-    container-type: inline-size;
-    gap: 0.45rem;
-}
-.review-controls button { padding-inline: 0.65rem; letter-spacing: normal; }
-@container (max-width: 63rem) {
-    .review-controls #shuffleForm { flex-basis: 100%; order: 1; }
-}
 @media (max-width: 600px) {
     #shuffleForm { width: 100%; gap: 0.35rem; }
     #shuffleForm button {

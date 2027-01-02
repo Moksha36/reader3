@@ -201,7 +201,9 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertNotRegex(card_back_rule.group(1), r"overflow(-y)?\s*:|\b(max-)?height\s*:")
         self.assertRegex(stylesheet, r"\.card-face\s*\{[^}]*grid-area:\s*1 / 1")
         self.assertEqual([child["class"][0] for child in page.select(".study-panel > *")],
-                         ["reviewer", "study-dock", "note-panel"])
+                         ["reviewer", "note-panel"])
+        self.assertIsNotNone(page.select_one(".reviewer > #ratingForm + .review-controls + .study-copy"))
+        self.assertNotRegex(stylesheet, r"\.reviewer\s*\{[^}]*min-height:")
 
     def test_three_ratings_are_directly_below_card_with_shortcuts(self):
         page = self.render_flashcards()
@@ -219,23 +221,35 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertNotIn("Again", page.get_text())
         self.assertNotIn("Remembered", page.get_text())
 
+    def test_shuffle_row_precedes_navigation_in_normal_and_shuffled_decks(self):
+        for shuffle in (None, "session"):
+            page = self.render_flashcards(shuffle=shuffle)
+            controls = page.select_one(".reviewer > #ratingForm + .review-controls")
+            self.assertIsNotNone(controls)
+            form = controls.find(recursive=False)
+            self.assertEqual(form["id"], "shuffleForm")
+            self.assertEqual([button.span.text for button in form.select("button")],
+                             ["Shuffle Unfamiliar", "Shuffle Familiar", "Shuffle Memorized"])
+            self.assertIsNone(page.select_one("#shuffleDialog, #openShuffle"))
+            navigation = controls.select_one(".card-navigation")
+            self.assertIsNotNone(navigation)
+            self.assertEqual([(button["id"], button["aria-keyshortcuts"]) for button in navigation.select("button")],
+                             [("prevCard", "ArrowLeft"), ("flipCard", "Space Enter"), ("nextCard", "ArrowRight")])
+            self.assertEqual(navigation.find_previous_sibling()["id"], "exitShuffle" if shuffle else "directionForm")
+            self.assertEqual(navigation.find_next_sibling()["id"], "deleteForm")
+
     def test_direction_button_preserves_book_and_restarts_deck(self):
         for reverse in (False, True):
             page = self.render_flashcards(reverse=reverse)
             form = page.select_one("#directionForm")
-            self.assertEqual(form.find_previous_sibling()["id"], "nextCard")
-            shuffle = page.select_one(".review-controls > #directionForm + #shuffleForm")
-            self.assertEqual(shuffle.find_next_sibling()["id"], "deleteForm")
-            self.assertEqual([button.span.text for button in shuffle.select("button")],
-                             ["Shuffle Unfamiliar", "Shuffle Familiar", "Shuffle Memorized"])
-            self.assertIsNone(page.select_one("#shuffleDialog, #openShuffle"))
+            shuffle = page.select_one(".review-controls > #shuffleForm")
             self.assertEqual(shuffle.select_one('[name="book_id"]')["value"], "sample_data")
             self.assertEqual(bool(shuffle.select_one('[name="reverse"]')), reverse)
             fields = {field["name"]: field["value"] for field in form.select("input")}
             expected = {"book_id": "sample_data"}
             if not reverse:
                 expected["reverse"] = "true"
-                self.assertEqual(form.button.get_text(strip=True), "Going from the backward")
+            self.assertEqual(form.button.get_text(strip=True), "Start at first card" if reverse else "Start at last card")
             self.assertEqual(fields, expected)
 
     def test_delete_submits_immediately_without_confirmation(self):
