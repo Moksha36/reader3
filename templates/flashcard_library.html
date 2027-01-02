@@ -103,7 +103,7 @@
                 <h2 id="import-title">Import words</h2>
                 {% if ai_available %}
                 <form id="analyze">
-                    <p id="paste-help">Paste words or phrases, with or without definitions. AI will use any meanings you include. You can review each entry before saving.</p>
+                    <p id="paste-help">Paste words or phrases, with or without definitions. For large lists, put one entry per line. AI analyzes the list in batches before you review it.</p>
                     <textarea id="paste" rows="6" required aria-label="Words and optional explanations" aria-describedby="paste-help"
                         placeholder="serendipity&#10;bank — the land beside a river&#10;take in — to understand something"></textarea>
                     <div class="actions">
@@ -113,6 +113,11 @@
                 </form>
                 <form hidden id="review">
                     <p>Check the words, meanings and practice sentences. Leave the meaning blank to use the sense in the sentence.</p>
+                    <div class="actions" id="pages" hidden>
+                        <button type="button" id="earlier">Previous</button>
+                        <span id="range" class="hint" aria-live="polite"></span>
+                        <button type="button" id="later">Next</button>
+                    </div>
                     <div id="entries"></div>
                     <div class="actions">
                         <button id="edit" type="button">Back to text</button>
@@ -127,7 +132,7 @@
                             <input name="word" aria-label="Word or phrase" required maxlength="250">
                             <button type="button" class="remove" aria-label="Remove entry">×</button>
                         </div>
-                        <label>Original meaning (optional)<textarea name="meaning" rows="2" maxlength="{{ text_limit }}"></textarea></label>
+                        <label>Original meaning (optional)<textarea name="meaning" rows="2" maxlength="{{ meaning_limit }}"></textarea></label>
                         <label>Practice sentence<textarea name="sentence" required rows="2" maxlength="2000"></textarea></label>
                         <div role="status"></div>
                     </fieldset>

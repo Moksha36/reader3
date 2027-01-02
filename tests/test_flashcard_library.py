@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from bs4 import BeautifulSoup
@@ -32,6 +33,8 @@ class FlashcardLibraryTests(unittest.TestCase):
         self.query.return_value.fetchall.return_value = [("test_data", 45), ("imported", 2)]
         page = BeautifulSoup(self.client.get("/flashcards").text, "html.parser")
         self.assertIsNotNone(page.select_one("#analyze textarea"))
+        self.assertIn(f"Up to {server.IMPORT_TEXT_LIMIT:,} characters", page.text)
+        self.assertEqual(int(page.select_one('[name="meaning"]')["maxlength"]), server.IMPORT_MEANING_LIMIT)
         self.assertEqual(page.select_one("#total-count").text, "47")
         self.assertEqual(page.select_one("#imported-count").text, "2")
         self.assertEqual([d["data-book"] for d in page.select("details")], ["test_data", "empty_data"])
@@ -85,6 +88,50 @@ class FlashcardLibraryTests(unittest.TestCase):
         result = self.client.post("/api/flashcards/analyze", json={"text": "bank"})
         self.assertEqual(result.status_code, 502)
         self.query.assert_not_called()
+
+    def test_bulk_analysis_limits_request_sizes_and_preserves_every_word_in_order(self):
+        words = [f"vocabulary{i}" for i in range(2500)]
+        text = "\n".join(words + [words[0].upper()])
+        self.assertGreater(len(text), 12_000)
+
+        def analyze(input, **kwargs):
+            terms = input.splitlines()
+            self.assertLessEqual(len(terms), server.IMPORT_BATCH_SIZE)
+            self.assertLessEqual(len(input), server.IMPORT_BATCH_CHARS)
+            return SimpleNamespace(output_parsed=server.ImportAnalysis(entries=[
+                server.ImportEntry(word=word, meaning="", sentence=f"I read {word}.")
+                for word in reversed(terms)
+            ]))
+
+        self.ai.parse.side_effect = analyze
+        response = self.client.post("/api/flashcards/analyze", json={"text": text})
+        self.assertEqual(response.status_code, 200)
+        self.assertGreater(self.ai.parse.call_count, 1)
+        self.assertEqual([entry["word"] for entry in response.json()["entries"]], words)
+        self.query.assert_not_called()
+
+    def test_browser_can_analyze_long_single_line_lists_in_independent_batches(self):
+        words = [f"vocabulary{i}" for i in range(2001)]
+        for separator in [", ", " ", "\t", "; "]:
+            response = self.client.post("/api/flashcards/analyze?split=true", json={"text": separator.join(words)})
+            batches = response.json()["batches"]
+            self.assertGreater(len(batches), 1)
+            self.assertEqual("\n".join(batches).splitlines(), words)
+        self.ai.parse.assert_not_called()
+
+    def test_large_mixed_paste_keeps_phrases_and_original_explanations_together(self):
+        lines = ["wind up — to finish, conclude or end", "bank\tshore", "take in", "vivid"] * 2000
+        batches = server.vocabulary_batches("\n".join(lines))
+        self.assertEqual("\n".join(batches).splitlines(), lines)
+        self.assertTrue(all(len(batch) <= server.IMPORT_BATCH_CHARS for batch in batches))
+
+    def test_omitted_word_is_reported_instead_of_silently_lost(self):
+        self.ai.parse.return_value.output_parsed = server.ImportAnalysis(entries=[
+            server.ImportEntry(word="vivid", meaning="", sentence="I had a vivid dream.")
+        ])
+        result = self.client.post("/api/flashcards/analyze", json={"text": "vivid\nnoticeable"})
+        self.assertEqual(result.status_code, 502)
+        self.assertIn("skipped", result.json()["detail"])
 
     def test_import_uses_current_template_and_supplied_meaning_when_present(self):
         self.query.return_value.fetchone.return_value = None
