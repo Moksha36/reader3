@@ -6,18 +6,15 @@
     <title>Flashcards</title>
     <style>
         :root {
-            --bg: #050505;
-            --panel: rgba(10, 10, 10, 0.9);
-            --panel-strong: rgba(9, 9, 9, 0.96);
+            color-scheme: dark;
+            --bg: #000;
             --panel-border: rgba(255, 255, 255, 0.09);
-            --text: rgba(250, 248, 244, 0.96);
-            --muted: rgba(220, 214, 204, 0.68);
+            --text: #fff;
+            --muted: #929292;
             --control-text: #9c9c9c;
             --control-muted: #858585;
-            --accent: #f2e4bc;
-            --accent-strong: #f7c45f;
+            --accent: #ccc;
             --danger: #e5a6a6;
-            --shadow: 0 28px 80px rgba(0, 0, 0, 0.4);
         }
 
         * { box-sizing: border-box; }
@@ -25,10 +22,7 @@
         html, body {
             margin: 0;
             min-height: 100%;
-            background:
-                radial-gradient(circle at top, rgba(255, 255, 255, 0.05), transparent 34%),
-                radial-gradient(circle at bottom, rgba(255, 255, 255, 0.03), transparent 42%),
-                var(--bg);
+            background: var(--bg);
             color: var(--text);
             font-family: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
         }
@@ -45,29 +39,11 @@
         }
 
         .shell {
-            position: relative;
             min-height: calc(100svh - 1.5rem);
-            border: 1px solid var(--panel-border);
-            border-radius: 32px;
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 26%),
-                rgba(5, 5, 5, 0.92);
-            box-shadow: var(--shadow);
             overflow: hidden;
         }
 
-        .shell::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            background:
-                radial-gradient(circle at 14% 18%, rgba(242, 228, 188, 0.09), transparent 28%),
-                radial-gradient(circle at 84% 10%, rgba(255, 255, 255, 0.05), transparent 26%);
-            pointer-events: none;
-        }
-
         .inner {
-            position: relative;
             padding: 1rem clamp(0.75rem, 2vw, 2rem);
         }
 
@@ -94,7 +70,7 @@
             padding: 0.75rem 1rem;
             border-radius: 999px;
             border: 1px solid var(--panel-border);
-            background: var(--panel);
+            background: var(--bg);
             color: var(--text);
             font: 0.92rem system-ui, sans-serif;
         }
@@ -156,8 +132,6 @@
             position: relative;
             border: 1px solid var(--panel-border);
             border-radius: 28px;
-            background: var(--panel-strong);
-            box-shadow: var(--shadow);
             overflow: hidden;
             padding: 1.4rem;
         }
@@ -351,10 +325,6 @@
             padding: 1.25rem;
             border: 1px solid var(--panel-border);
             border-radius: 26px;
-            background:
-                linear-gradient(180deg, rgba(242, 228, 188, 0.06), transparent 28%),
-                rgba(10, 10, 10, 0.96);
-            box-shadow: var(--shadow);
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
 
@@ -364,7 +334,6 @@
 
         .note-panel-title {
             margin: 0;
-            color: #fffdf8;
             font-size: 1.15rem;
             line-height: 1.25;
         }
@@ -386,16 +355,15 @@
             border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 16px;
             outline: none;
-            background: rgba(255, 255, 255, 0.035);
+            background: var(--bg);
             color: var(--text);
             font-size: 0.95rem;
             line-height: 1.55;
-            transition: border-color 0.18s ease, background 0.18s ease;
+            transition: border-color 0.18s ease;
         }
 
         .note-textarea:focus {
-            border-color: rgba(242, 228, 188, 0.34);
-            background: rgba(255, 255, 255, 0.055);
+            border-color: var(--control-muted);
         }
 
         .note-panel-footer {
@@ -474,9 +442,8 @@
             display: flex;
             flex-direction: column;
             border-radius: 30px;
-            border: 1px solid rgba(255, 255, 255, 0.04);
+            background: var(--bg);
             backface-visibility: hidden;
-            box-shadow: var(--shadow);
         }
 
         /* Only the visible face determines the height, including newly generated text. */
@@ -487,9 +454,6 @@
 
         .card-front {
             overflow: clip;
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 26%),
-                rgba(10, 10, 10, 0.96);
         }
 
         .card-front-top,
@@ -504,9 +468,6 @@
         .card-front-top {
             justify-content: flex-start;
             border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            background:
-                radial-gradient(circle at top left, rgba(242, 228, 188, 0.12), transparent 48%),
-                rgba(255, 255, 255, 0.02);
         }
 
         .card-front-top .card-meta {
@@ -514,18 +475,11 @@
             margin-bottom: 0.55rem;
         }
 
-        .card-front-bottom {
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
-                rgba(0, 0, 0, 0.18);
-        }
-
         .word {
             margin: 0;
             font-size: clamp(2.3rem, 5vw, 4.4rem);
             line-height: 0.98;
             letter-spacing: -0.04em;
-            color: #fffdf8;
             text-align: center;
             word-break: break-word;
         }
@@ -567,11 +521,10 @@
         }
 
         .sentence mark {
-            padding: 0.1em 0.22em;
-            border-radius: 0.35em;
-            background: rgba(247, 196, 95, 0.24);
-            color: #fff4cf;
-            box-shadow: 0 0 0 1px rgba(247, 196, 95, 0.16);
+            background: transparent;
+            color: inherit;
+            text-decoration: underline var(--muted);
+            text-underline-offset: 0.2em;
         }
 
         .card-tip {
@@ -586,9 +539,6 @@
             align-items: center;
             justify-content: center;
             padding: 1.25rem clamp(1rem, 3vw, 2.5rem);
-            background:
-                radial-gradient(circle at top, rgba(242, 228, 188, 0.1), transparent 38%),
-                rgba(10, 10, 10, 0.97);
             transform: rotateY(180deg);
         }
 
@@ -613,7 +563,6 @@
             font-size: clamp(2rem, 3.4vw, 3rem);
             line-height: 1.02;
             letter-spacing: -0.04em;
-            color: #fffdf8;
             font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             font-weight: 800;
         }
@@ -642,7 +591,6 @@
             font-size: clamp(1rem, 1.6vw, 1.3rem);
             line-height: 1.2;
             font-weight: 700;
-            color: #f3f0e8;
         }
 
         .card-back-content .meaning-text,
@@ -717,11 +665,7 @@
         @media (max-width: 720px) {
             body { padding: 0; }
 
-            .shell {
-                min-height: 100svh;
-                border: 0;
-                border-radius: 0;
-            }
+            .shell { min-height: 100svh; }
 
             .topbar, .nav {
                 justify-content: center;
