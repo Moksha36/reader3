@@ -1,22 +1,24 @@
-button[name="rating"][value="unfamiliar"], .status-pill[data-rating="unfamiliar"] { color: #f0aaa4; }
-button[name="rating"][value="familiar"], .status-pill[data-rating="familiar"] { color: var(--accent); }
-button[name="rating"][value="memorized"], .status-pill[data-rating="memorized"] { color: #a2dfbd; }
-
 #shuffleForm {
     display: flex;
     justify-content: center;
     gap: 0.45rem;
     margin: 0;
 }
-#shuffleForm button {
-    gap: 0.45rem;
+#shuffleForm button { gap: 0.45rem; }
+#shuffleForm button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Only the deck library uses colored shuffle buttons. */
+main > #shuffleForm button[value="unfamiliar"] { color: #f0aaa4; }
+main > #shuffleForm button[value="familiar"] { color: var(--accent); }
+main > #shuffleForm button[value="memorized"] { color: #a2dfbd; }
+main > #shuffleForm button {
     border-color: color-mix(in srgb, currentColor 30%, transparent);
 }
-#shuffleForm button:is(:hover:enabled, :focus-visible, [aria-current]) {
+main > #shuffleForm button:is(:hover:enabled, :focus-visible) {
     border-color: currentColor;
     background: color-mix(in srgb, currentColor 12%, #090909);
 }
-#shuffleForm button:disabled { opacity: 0.55; cursor: not-allowed; }
+
 .shuffle-count { font-size: 0.85em; font-variant-numeric: tabular-nums; }
 .shuffle-count .count-unit { display: none; }
 
