@@ -57,10 +57,11 @@ class FlashcardLibraryTests(unittest.TestCase):
         self.assertEqual(page.select_one("details .title").text, "Old Title")
         self.query.return_value.fetchone.return_value = (1, 0)
         self.query.return_value.fetchall.return_value = [
-            (8, "old_title_data", 0, "bend", "A bend.", "", True, "", [])
+            (8, "old_title_data", 0, "bend", "A bend.", "", "memorized", "", [])
         ]
         deck = BeautifulSoup(self.client.get(page.select_one("details a")["href"]).text, "html.parser")
         self.assertEqual(deck.select_one(".word").text, "bend")
+        self.assertEqual(deck.select_one(".flashcard")["data-rating"], "memorized")
         self.assertIsNone(deck.select_one('a[href^="/read/"]'))
         self.query.return_value.fetchone.return_value = (0, 0)
         self.query.return_value.fetchall.return_value = []
@@ -167,13 +168,30 @@ class FlashcardLibraryTests(unittest.TestCase):
         for call in self.query.call_args_list:
             self.assertTrue(call.args[0].strip().startswith("SELECT"))
 
+    def test_rating_saves_recognition_and_recall_then_advances(self):
+        destination = "/vocabulary/flashcards?book_id=imported&batch=2&reverse=true"
+        with patch.object(server, "get_db_connection") as db:
+            execute = db.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value.execute
+            for rating, flags in [("unfamiliar", (False, False)), ("familiar", (True, False)),
+                                  ("memorized", (True, True))]:
+                response = self.client.post("/vocabulary/toggle", data={
+                    "word_id": 12, "rating": rating, "return_to": destination,
+                }, follow_redirects=False)
+                self.assertEqual(response.status_code, 303)
+                self.assertEqual(response.headers["location"], destination)
+                self.assertEqual(execute.call_args.args[1], (*flags, 12))
+            invalid = self.client.post("/vocabulary/toggle", data={"word_id": 12, "rating": "unknown"})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertEqual(execute.call_count, 3)
+
     def test_imported_deck_uses_regular_cards_without_a_book_link(self):
         self.query.return_value.fetchone.return_value = (1, 0)
         self.query.return_value.fetchall.return_value = [
-            (7, "imported", 0, "example", "An example.", DETAILED_EXPLANATION, False, "a typical case", [])
+            (7, "imported", 0, "example", "An example.", DETAILED_EXPLANATION, "familiar", "a typical case", [])
         ]
         page = BeautifulSoup(self.client.get("/vocabulary/flashcards?book_id=imported").text, "html.parser")
         self.assertIn("Imported words", page.select_one(".card-meta").text)
+        self.assertEqual(page.select_one(".flashcard")["data-rating"], "familiar")
         self.assertIsNone(page.select_one('a[href^="/read/"]'))
         self.assertEqual(page.select_one(".sentence mark").text, "example")
         self.assertEqual(len(page.select(".card-back-content li")), 3)

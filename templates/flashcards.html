@@ -190,10 +190,52 @@
 
         .reviewer {
             grid-area: card;
-            display: grid;
-            align-items: center;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 0.8rem;
+            min-width: 0;
             min-height: calc(100svh - 11.25rem);
         }
+
+        .ratings {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: clamp(0.35rem, 1.2vw, 0.85rem);
+        }
+
+        .rating {
+            display: grid;
+            grid-template-columns: auto auto;
+            justify-content: center;
+            align-items: center;
+            gap: 0.2rem 0.65rem;
+            min-height: 4.5rem;
+            padding: 0.7rem 0.5rem;
+            border-radius: 1rem;
+            border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+            background: color-mix(in srgb, currentColor 7%, #090909);
+            font: 600 1rem system-ui, sans-serif;
+            cursor: pointer;
+        }
+
+        .rating[value="unfamiliar"] { color: #f0aaa4; }
+        .rating[value="familiar"] { color: var(--accent); }
+        .rating[value="memorized"] { color: #a2dfbd; }
+        .rating:hover, .rating[aria-pressed="true"] {
+            border-color: currentColor;
+            background: color-mix(in srgb, currentColor 16%, #090909);
+        }
+        .rating:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+        .rating kbd {
+            grid-row: span 2;
+            padding: 0.25rem 0.5rem;
+            border: 1px solid currentColor;
+            border-radius: 0.45rem;
+            font-size: 0.9rem;
+        }
+        .rating span, .rating small { text-align: left; }
+        .rating small { color: var(--muted); font: 0.8rem system-ui, sans-serif; }
 
         .study-dock {
             grid-area: controls;
@@ -708,6 +750,14 @@
             .card-search { margin: 0; }
             .pill { padding: 0.55rem 0.7rem; }
             .reviewer { min-height: 0; }
+            .rating {
+                grid-template-columns: 1fr;
+                justify-items: center;
+                font-size: clamp(0.74rem, 3.3vw, 0.96rem);
+                padding: 0.55rem 0.1rem;
+            }
+            .rating kbd { grid-row: auto; }
+            .rating small { display: none; }
 
             .card-front-top,
             .card-front-bottom,
@@ -773,7 +823,7 @@
                                 data-word-id="{{ entry.id }}"
                                 {% if entry.imported %}data-imported{% endif %}
                                 data-word="{{ entry.word|e }}"
-                                data-memorized="{{ 'true' if entry.memorized else 'false' }}"
+                                data-rating="{{ entry.rating or '' }}"
                                 {% if loop.index0 != active_index %}hidden{% endif %}
                             >
                                 <div class="flashcard-inner">
@@ -828,6 +878,22 @@
                                 </div>
                             </div>
                         {% endfor %}
+                        <form class="ratings" id="ratingForm" method="post" action="/vocabulary/toggle" aria-label="How well do you know this word?">
+                            <input type="hidden" name="word_id" value="{{ flashcards[active_index].id }}">
+                            <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+                            {% for key, label, hint in [
+                                ("Y", "Unfamiliar", "I don’t recognize it"),
+                                ("U", "Familiar", "I recognize it but can’t define it"),
+                                ("I", "Memorized", "I know its meaning")
+                            ] %}
+                                <button class="rating" type="submit" name="rating" value="{{ label|lower }}"
+                                    aria-keyshortcuts="{{ key }}" title="{{ hint }}">
+                                    <kbd aria-hidden="true">{{ key }}</kbd>
+                                    <span>{{ label }}</span>
+                                    <small>{{ hint }}</small>
+                                </button>
+                            {% endfor %}
+                        </form>
                     </div>
 
                     <div class="study-dock">
@@ -835,20 +901,6 @@
                             <button type="button" class="nav-btn" id="prevCard">Previous</button>
                             <button type="button" class="nav-btn" id="flipCard">Flip</button>
                             <button type="button" class="nav-btn" id="nextCard">Next</button>
-
-                            <form method="post" action="/vocabulary/toggle" id="againForm">
-                                <input type="hidden" name="word_id" id="againWordId" value="{{ flashcards[active_index].id }}">
-                                <input type="hidden" name="memorized" value="false">
-                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-                                <button type="submit" class="action-btn is-danger">Again</button>
-                            </form>
-
-                            <form method="post" action="/vocabulary/toggle" id="memorizedForm">
-                                <input type="hidden" name="word_id" id="memorizedWordId" value="{{ flashcards[active_index].id }}">
-                                <input type="hidden" name="memorized" value="true">
-                                <input type="hidden" name="return_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-                                <button type="submit" class="action-btn is-accent">Remembered</button>
-                            </form>
 
                             <form method="get" action="/vocabulary/flashcards" id="directionForm">
                                 {% if book_id %}<input type="hidden" name="book_id" value="{{ book_id }}">{% endif %}
@@ -874,14 +926,12 @@
                             <div class="progress" aria-hidden="true">
                                 <div class="progress-bar" id="progressBar"></div>
                             </div>
-                            <span class="status-pill" id="memorizedBadge">Reviewing</span>
+                            <span class="status-pill" id="ratingBadge">Unrated</span>
                         </div>
                         <div class="shortcut-row">
                             <span class="shortcut"><kbd>Space</kbd> or <kbd>Enter</kbd> flip card</span>
                             <span class="shortcut"><kbd>←</kbd> previous</span>
                             <span class="shortcut"><kbd>→</kbd> next</span>
-                            <span class="shortcut"><kbd>A</kbd> again</span>
-                            <span class="shortcut"><kbd>R</kbd> remembered</span>
                         </div>
                     </div>
 
@@ -925,16 +975,14 @@
             const cards = Array.from(document.querySelectorAll(".flashcard"));
             const studyCounter = document.getElementById("studyCounter");
             const studyStatus = document.getElementById("studyStatus");
-            const memorizedBadge = document.getElementById("memorizedBadge");
+            const ratingBadge = document.getElementById("ratingBadge");
             const progressBar = document.getElementById("progressBar");
             const prevCardButton = document.getElementById("prevCard");
             const nextCardButton = document.getElementById("nextCard");
             const flipCardButton = document.getElementById("flipCard");
-            const againWordId = document.getElementById("againWordId");
-            const memorizedWordId = document.getElementById("memorizedWordId");
             const deleteWordId = document.getElementById("deleteWordId");
-            const againForm = document.getElementById("againForm");
-            const memorizedForm = document.getElementById("memorizedForm");
+            const ratingForm = document.getElementById("ratingForm");
+            const ratingButtons = [...ratingForm.querySelectorAll("button")];
             const noteTextarea = document.getElementById("noteTextarea");
             const notePanelWord = document.getElementById("notePanelWord");
             const previousNote = document.getElementById("previousNote");
@@ -1001,10 +1049,10 @@
             }
 
             function revealCard() {
-                const card = currentCard();
-                const bounds = card.getBoundingClientRect();
+                const reviewer = ratingForm.parentElement;
+                const bounds = reviewer.getBoundingClientRect();
                 if (window.scrollY > 0 || bounds.bottom > window.innerHeight) {
-                    card.scrollIntoView({ block: bounds.height > window.innerHeight ? "start" : "center" });
+                    reviewer.scrollIntoView({ block: bounds.height > window.innerHeight ? "start" : "center" });
                 }
             }
 
@@ -1036,12 +1084,16 @@
             function updateUi() {
                 const card = currentCard();
                 const isFlipped = card.classList.contains("is-flipped");
-                const isMemorized = card.dataset.memorized === "true";
                 const cardNumber = batchOffset + currentIndex + 1;
 
                 studyCounter.textContent = `Card ${cardNumber} of ${deckSize}`;
                 studyStatus.textContent = isFlipped ? "Back side" : "Front side";
-                memorizedBadge.textContent = isMemorized ? "Memorized" : "Reviewing";
+                ratingBadge.textContent = "Unrated";
+                for (const button of ratingButtons) {
+                    const selected = button.value === card.dataset.rating;
+                    button.setAttribute("aria-pressed", String(selected));
+                    if (selected) ratingBadge.textContent = button.querySelector("span").textContent;
+                }
                 progressBar.style.width = `${(cardNumber / deckSize) * 100}%`;
                 prevCardButton.disabled = currentIndex === 0 && !previousBatch;
                 nextCardButton.disabled = currentIndex === cards.length - 1 && !nextBatch;
@@ -1053,8 +1105,7 @@
             function syncWordIds() {
                 const card = currentCard();
                 const wordId = card.dataset.wordId;
-                againWordId.value = wordId;
-                memorizedWordId.value = wordId;
+                ratingForm.elements.word_id.value = wordId;
                 deleteWordId.value = wordId;
 
                 // Reviewing keeps the order fixed. Deleting shifts the next card into this slot.
@@ -1065,8 +1116,7 @@
                 const atBatchEnd = currentIndex === cards.length - 1;
                 if (!atBatchEnd) url.searchParams.set("index", currentIndex + 1);
                 const next = atBatchEnd && nextBatch ? nextBatch : url.pathname + url.search;
-                againForm.elements.return_to.value = next;
-                memorizedForm.elements.return_to.value = next;
+                ratingForm.elements.return_to.value = next;
             }
 
             function syncNotePanel() {
@@ -1200,8 +1250,8 @@
             window.addEventListener("pagehide", () => window.Reader3Speech.stop());
 
             document.addEventListener("keydown", (event) => {
-                const tagName = event.target instanceof HTMLElement ? event.target.tagName : "";
-                if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+                if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+                    event.target.isContentEditable || event.target.matches?.("input, textarea, select")) {
                     return;
                 }
                 if (!window.Reader3FlashcardInteractions.shouldHandleGlobalShortcut(event)) {
@@ -1217,12 +1267,11 @@
                 } else if (event.key === " " || event.key === "Enter") {
                     event.preventDefault();
                     flipCardButton.click();
-                } else if (event.key.toLowerCase() === "a") {
+                } else if (!event.repeat) {
+                    const button = ratingButtons.find(item => item.getAttribute("aria-keyshortcuts") === event.key.toUpperCase());
+                    if (!button) return;
                     event.preventDefault();
-                    againForm.submit();
-                } else if (event.key.toLowerCase() === "r") {
-                    event.preventDefault();
-                    memorizedForm.submit();
+                    button.click();
                 }
             });
 

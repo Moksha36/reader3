@@ -70,7 +70,7 @@ class FlashcardTemplateTests(unittest.TestCase):
                 "examples": examples,
                 "visual_association": visual_association,
                 "association_why": association_why,
-                "memorized": False,
+                "rating": None,
                 "note": "",
                 "created_at": None,
             }],
@@ -203,11 +203,27 @@ class FlashcardTemplateTests(unittest.TestCase):
         self.assertEqual([child["class"][0] for child in page.select(".study-panel > *")],
                          ["reviewer", "study-dock", "note-panel"])
 
+    def test_three_ratings_are_directly_below_card_with_shortcuts(self):
+        page = self.render_flashcards()
+        form = page.select_one(".reviewer > .flashcard + #ratingForm")
+        self.assertEqual(form["method"], "post")
+        self.assertEqual(form["action"], "/vocabulary/toggle")
+        self.assertEqual(form.select_one('[name="word_id"]')["value"], "7")
+        self.assertEqual(
+            [(button["value"], button.span.text, button.kbd.text, button["aria-keyshortcuts"])
+             for button in form.select('button[type="submit"][name="rating"]')],
+            [("unfamiliar", "Unfamiliar", "Y", "Y"), ("familiar", "Familiar", "U", "U"),
+             ("memorized", "Memorized", "I", "I")],
+        )
+        self.assertIsNone(page.select_one("#againForm, #memorizedForm"))
+        self.assertNotIn("Again", page.get_text())
+        self.assertNotIn("Remembered", page.get_text())
+
     def test_direction_button_preserves_book_and_restarts_deck(self):
         for reverse in (False, True):
             page = self.render_flashcards(reverse=reverse)
             form = page.select_one("#directionForm")
-            self.assertEqual(form.find_previous_sibling()["id"], "memorizedForm")
+            self.assertEqual(form.find_previous_sibling()["id"], "nextCard")
             self.assertEqual(form.find_next_sibling()["id"], "deleteForm")
             fields = {field["name"]: field["value"] for field in form.select("input")}
             expected = {"book_id": "sample_data"}

@@ -12,7 +12,7 @@ import threading
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote, unquote, urlencode
 
 import psycopg
@@ -243,10 +243,6 @@ AI_NOTE_MAX_QUESTION = 2000
 AI_NOTE_MAX_CONTEXT = 6000
 ai_notes_table_ready = False
 concepts_table_ready = False
-
-
-class VocabularyToggle(BaseModel):
-    memorized: bool
 
 
 class VocabularyNoteUpdate(BaseModel):
@@ -628,7 +624,8 @@ def ensure_new_words_table() -> bool:
                 cur.execute(
                     """
                     ALTER TABLE new_words
-                    ADD COLUMN IF NOT EXISTS memorized BOOLEAN NOT NULL DEFAULT FALSE
+                    ADD COLUMN IF NOT EXISTS memorized BOOLEAN NOT NULL DEFAULT FALSE,
+                    ADD COLUMN IF NOT EXISTS recognized BOOLEAN
                     """
                 )
                 cur.execute(
@@ -2098,7 +2095,12 @@ def vocabulary_flashcards_view(
         batch_offset = (batch - 1) * FLASHCARD_BATCH_SIZE
         rows = conn.execute(
             f"""
-            SELECT id, book_id, chapter_index, word, sentence, ai_explanation, memorized, note, note_replies
+            SELECT id, book_id, chapter_index, word, sentence, ai_explanation,
+                   CASE WHEN memorized THEN 'memorized'
+                        WHEN recognized THEN 'familiar'
+                        WHEN NOT recognized THEN 'unfamiliar'
+                   END AS rating,
+                   note, note_replies
             FROM new_words
             {where}
             ORDER BY {flashcard_order(reverse)}
@@ -2120,7 +2122,7 @@ def vocabulary_flashcards_view(
     books_by_id = {key: load_book_cached(key) for key in {row[1] for row in rows} if key in books_index}
     flashcards = []
     replies_by_id = {}
-    for word_id, row_book_id, chapter_index, word, sentence, explanation, memorized, note, replies in rows:
+    for word_id, row_book_id, chapter_index, word, sentence, explanation, rating, note, replies in rows:
         if replies:
             replies_by_id[str(word_id)] = replies
         imported = row_book_id == IMPORTED_DECK_ID
@@ -2132,7 +2134,7 @@ def vocabulary_flashcards_view(
             "word": word,
             "highlighted_sentence": highlight_word_in_sentence(sentence, word),
             **flashcard_back_fields(explanation),
-            "memorized": memorized,
+            "rating": rating,
             "note": note,
             "book_title": deck_title(books_index, row_book_id),
         })
@@ -2507,7 +2509,7 @@ def export_vocabulary_chapter(book_id: str, chapter_index: int):
 @app.post("/vocabulary/toggle")
 async def toggle_vocabulary_word(
     word_id: int = Form(...),
-    memorized: bool = Form(...),
+    rating: Literal["unfamiliar", "familiar", "memorized"] = Form(...),
     return_to: str = Form("/vocabulary"),
 ):
     if not ensure_new_words_table():
@@ -2518,10 +2520,10 @@ async def toggle_vocabulary_word(
             cur.execute(
                 """
                 UPDATE new_words
-                SET memorized = %s
+                SET recognized = %s, memorized = %s
                 WHERE id = %s
                 """,
-                (memorized, word_id),
+                (rating != "unfamiliar", rating == "memorized", word_id),
             )
         conn.commit()
 
